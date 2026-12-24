@@ -16,5 +16,6 @@
     "noEmit": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["contracts", "src", "tests"]
+  "include": ["contracts", "src"],
+  "exclude": ["tests", "node_modules", "dist"]
 }
