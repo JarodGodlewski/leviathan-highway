@@ -29,11 +29,11 @@ const scratchSample: SplineSample = {
 
 const scratchColorA = new THREE.Color();
 const scratchColorB = new THREE.Color();
-const VICE_SKY = new THREE.Color('#132436');
-const STORM_SKY = new THREE.Color('#09131c');
+const VICE_SKY = new THREE.Color('#193048');
+const STORM_SKY = new THREE.Color('#10202e');
 const LIGHTNING_SKY = new THREE.Color('#b8f2ff');
-const VICE_FOG = new THREE.Color('#1a2b3c');
-const STORM_FOG = new THREE.Color('#0b1822');
+const VICE_FOG = new THREE.Color('#1f3448');
+const STORM_FOG = new THREE.Color('#122434');
 
 function buildHighwayGeometry(): { roadGeo: THREE.BufferGeometry; curbGeo: THREE.BufferGeometry; dashGeo: THREE.BufferGeometry } {
   const roadVerts: number[] = [];
@@ -266,9 +266,9 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
   );
 
   // Lights
-  const hemi = new THREE.HemisphereLight('#9bd8ff', '#2c251d', 1.15);
+  const hemi = new THREE.HemisphereLight('#a8e1ff', '#3a3126', 1.55);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#ffcf86', 1.9);
+  const sun = new THREE.DirectionalLight('#ffd896', 2.2);
   sun.position.set(160, 240, 120);
   scene.add(sun);
 
@@ -418,24 +418,36 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
   const rigGroup = new THREE.Group();
   const rigBody = new THREE.Mesh(
     new THREE.BoxGeometry(2.4, 0.9, 4.9),
-    new THREE.MeshStandardMaterial({ color: '#1e242b', metalness: 0.65, roughness: 0.35 })
+    new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.55, roughness: 0.35 })
   );
   rigBody.position.y = 0.55;
+  const rigTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(2.46, 0.14, 4.7),
+    new THREE.MeshBasicMaterial({ color: '#f59e0b' })
+  );
+  rigTrim.position.y = 0.72;
   const rigCabin = new THREE.Mesh(
     new THREE.BoxGeometry(1.9, 0.68, 2.1),
-    new THREE.MeshStandardMaterial({ color: '#2e3844', metalness: 0.55, roughness: 0.3 })
+    new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.5, roughness: 0.3 })
   );
   rigCabin.position.set(0, 1.25, -0.35);
   const rigBlower = new THREE.Mesh(
     new THREE.BoxGeometry(0.75, 0.45, 0.9),
-    new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.8, roughness: 0.25 })
+    new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#78350f', emissiveIntensity: 0.6, metalness: 0.8, roughness: 0.25 })
   );
   rigBlower.position.set(0, 1.15, 1.35);
   const rigProw = new THREE.Mesh(
     new THREE.BoxGeometry(2.55, 0.65, 0.65),
-    new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.8, roughness: 0.35 })
+    new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.75, roughness: 0.3 })
   );
   rigProw.position.set(0, 0.45, 2.65);
+
+  const headlightMat = new THREE.MeshBasicMaterial({ color: '#fef08a', transparent: true, opacity: 0.22 });
+  const hlLeft = new THREE.Mesh(new THREE.ConeGeometry(1.5, 12, 10, 1, true), headlightMat);
+  hlLeft.rotation.x = Math.PI / 2;
+  hlLeft.position.set(-0.75, 0.65, 8.8);
+  const hlRight = hlLeft.clone();
+  hlRight.position.x = 0.75;
 
   const nitroGlowMat = new THREE.MeshBasicMaterial({ color: '#22d3ee' });
   const nitroLeft = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.8, 8), nitroGlowMat);
@@ -469,7 +481,7 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
     rigGroup.add(wm);
     wheelMeshes.push(wm);
   }
-  rigGroup.add(rigBody, rigCabin, rigBlower, rigProw, nitroLeft, nitroRight, trophyGroup, overwatchFlash);
+  rigGroup.add(rigBody, rigTrim, rigCabin, rigBlower, rigProw, hlLeft, hlRight, nitroLeft, nitroRight, trophyGroup, overwatchFlash);
   scene.add(rigGroup);
 
   // Harpoon Cable & Tip
@@ -501,26 +513,31 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
     if (v.role === 'ICHOR_TANKER') {
       const hull = new THREE.Mesh(
         new THREE.BoxGeometry(v.deckHalfWidthM * 2, 2.2, v.deckHalfLengthM * 2),
-        new THREE.MeshStandardMaterial({ color: '#27303a', metalness: 0.65, roughness: 0.4 })
+        new THREE.MeshStandardMaterial({ color: '#3b4959', metalness: 0.55, roughness: 0.35 })
       );
       hull.position.y = 1.6;
       const deck = new THREE.Mesh(
         new THREE.BoxGeometry(v.deckHalfWidthM * 2.05, 0.3, v.deckHalfLengthM * 2.02),
-        new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.75 })
+        new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.65 })
       );
       deck.position.y = v.deckHeightM - 0.15;
+      const railMat = new THREE.MeshBasicMaterial({ color: '#22d3ee' });
+      const railLeft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, v.deckHalfLengthM * 2.02), railMat);
+      railLeft.position.set(-v.deckHalfWidthM, v.deckHeightM + 0.14, 0);
+      const railRight = railLeft.clone();
+      railRight.position.x = v.deckHalfWidthM;
       const vat = new THREE.Mesh(
         new THREE.CylinderGeometry(1.75, 1.75, 9.5, 12),
-        new THREE.MeshStandardMaterial({ color: '#0891b2', emissive: '#06b6d4', emissiveIntensity: 0.7 })
+        new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#06b6d4', emissiveIntensity: 0.9 })
       );
       vat.rotation.x = Math.PI / 2;
       vat.position.set(0, 2.35, -1.2);
       const cab = new THREE.Mesh(
         new THREE.BoxGeometry(5.6, 3.0, 4.2),
-        new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.7, roughness: 0.35 })
+        new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.6, roughness: 0.35 })
       );
       cab.position.set(0, 2.0, v.deckHalfLengthM - 1.8);
-      g.add(hull, deck, vat, cab);
+      g.add(hull, deck, railLeft, railRight, vat, cab);
 
       for (let p = 0; p < v.plates.length; p++) {
         const pm = new THREE.Mesh(
@@ -652,7 +669,7 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
     scene.background = scratchColorA;
     scratchColorB.copy(VICE_FOG).lerp(STORM_FOG, storm);
     fog.color.copy(scratchColorB);
-    fog.density = 0.0014 + storm * 0.0028;
+    fog.density = 0.0008 + storm * 0.0014;
 
     // Camera sync (strictly lookAt to respect Three.js -Z forward convention!)
     camera.position.set(worldState.camera.pos.x, worldState.camera.pos.y, worldState.camera.pos.z);

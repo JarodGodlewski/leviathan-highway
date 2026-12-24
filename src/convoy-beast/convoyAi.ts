@@ -465,7 +465,9 @@ export function stepConvoyVehicles(world: WorldState, ctx: FixedTickContext): vo
   } else if (tanker.hijacked) {
     tankerTargetSpeed = clamp(world.rig.speedMps, 0, 32);
   } else if (tanker.splineS >= SEA_WALL_GATE_S && tanker.splineS < HURRICANE_END_S) {
-    tankerTargetSpeed = 53.6;
+    const gap = signedSplineDelta(world.rig.splineS, tanker.splineS);
+    tankerTargetSpeed =
+      world.quest.phase === 'ACT2_HURRICANE_INTERCEPT' && gap > 85 ? 36.0 : 53.6;
   } else {
     tankerTargetSpeed = 42.0;
   }

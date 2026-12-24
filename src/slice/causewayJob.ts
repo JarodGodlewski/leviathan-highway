@@ -191,20 +191,20 @@ export function jumpToAct(world: WorldState, act: 1 | 2 | 3, tick: number): void
 
     world.activeProtagonist = 'LUX';
     world.rig.aiOverwatchActive = false;
-    world.rig.splineS = 1646;
-    world.rig.pos.x = scratchJumpSample.pos.x - scratchJumpSample.right.x * 13.5;
+    world.rig.splineS = 1656;
+    world.rig.pos.x = scratchJumpSample.pos.x - scratchJumpSample.right.x * 12.5;
     world.rig.pos.y = world.rig.currentRideHeightM;
-    world.rig.pos.z = scratchJumpSample.pos.z - scratchJumpSample.right.z * 13.5;
+    world.rig.pos.z = scratchJumpSample.pos.z - scratchJumpSample.right.z * 12.5;
     world.rig.yaw = scratchJumpSample.yaw;
     world.rig.forward.x = scratchJumpSample.tangent.x;
     world.rig.forward.z = scratchJumpSample.tangent.z;
     world.rig.right.x = scratchJumpSample.right.x;
     world.rig.right.z = scratchJumpSample.right.z;
-    world.rig.vel.x = scratchJumpSample.tangent.x * 38;
+    world.rig.vel.x = scratchJumpSample.tangent.x * 43;
     world.rig.vel.y = 0;
-    world.rig.vel.z = scratchJumpSample.tangent.z * 38;
-    world.rig.speedMps = 38;
-    world.rig.speedMph = 38 * 2.236936;
+    world.rig.vel.z = scratchJumpSample.tangent.z * 43;
+    world.rig.speedMps = 43;
+    world.rig.speedMph = 43 * 2.236936;
     world.rig.nitroFuel = 100;
     world.rig.thermiteOilActive = true;
 

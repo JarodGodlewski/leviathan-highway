@@ -768,7 +768,7 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   const totemSpecs: ReadonlyArray<{ id: TotemId; label: string; hint: string }> = [
     { id: 'KRAKEN_FANG', label: 'KRAKEN FANG', hint: 'Low die -> 6' },
     { id: 'SIREN_SCALE', label: 'SIREN SCALE', hint: 'House high -2' },
-    { id: 'ABYSSAL_SKULL', label: 'ABYSSAL SKULL', hint: '2x Bet / +2' }
+    { id: 'ABYSSAL_SKULL', label: 'ABYSSAL SKULL', hint: '2x Bet' }
   ];
   const totemBtns = new Map<TotemId, HTMLButtonElement>();
   for (let i = 0; i < totemSpecs.length; i++) {

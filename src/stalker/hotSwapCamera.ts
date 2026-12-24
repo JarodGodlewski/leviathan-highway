@@ -16,7 +16,7 @@ import {
 } from '../../contracts/index';
 
 const TWO_PI = Math.PI * 2;
-const TANKER_VAULT_RANGE_SQ = 32 * 32;
+const TANKER_VAULT_RANGE_SQ = 52 * 52;
 const RIG_EXIT_OFFSET_M = 3.2;
 const MAX_PITCH_RAD = 1.35;
 
