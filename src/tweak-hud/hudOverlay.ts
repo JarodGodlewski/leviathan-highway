@@ -1265,10 +1265,10 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
     let callout = '';
     let calloutMode = '';
     const bp = w.beast.state;
-    if (bp === 'TELEGRAPH_SLAM' || bp === 'STRIKE_SLAM') {
+    if (w.activeProtagonist === 'VANE' && (bp === 'TELEGRAPH_SLAM' || bp === 'STRIKE_SLAM')) {
       callout = 'PARRY!';
       calloutMode = 'telegraph';
-    } else if (bp === 'TELEGRAPH_VOLTAIC_ARC' || bp === 'STRIKE_VOLTAIC_ARC') {
+    } else if (w.activeProtagonist === 'VANE' && (bp === 'TELEGRAPH_VOLTAIC_ARC' || bp === 'STRIKE_VOLTAIC_ARC')) {
       callout = 'DODGE!';
       calloutMode = 'telegraph';
     } else if (w.harpoon.status === 'STOWED' && isHarpoonTargetInRange(w)) {

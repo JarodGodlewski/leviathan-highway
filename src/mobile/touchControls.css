@@ -492,6 +492,15 @@ body.lh-touch-active #touch-controls-root,
     gap: 6px;
   }
 
+  #touch-shared-row {
+    position: fixed;
+    right: calc(284px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    z-index: 49;
+  }
+
   .lh-touch-btn {
     padding: 4px 6px;
     border-radius: 9px;
