@@ -155,6 +155,14 @@ export function createF5TweakPanel(
     input.value = String(initialVal);
     valueEl.textContent = formatTuningValue(initialVal, desc.step, desc.unit);
 
+    const stopSliderPropagation = (e: Event): void => {
+      e.stopPropagation();
+    };
+    input.addEventListener('pointerdown', stopSliderPropagation);
+    input.addEventListener('pointermove', stopSliderPropagation);
+    input.addEventListener('touchstart', stopSliderPropagation, { passive: true });
+    input.addEventListener('touchmove', stopSliderPropagation, { passive: true });
+
     input.addEventListener('input', () => {
       const parsed = Number(input.value);
       if (!Number.isFinite(parsed)) {
@@ -345,6 +353,15 @@ export function createF5TweakPanel(
   };
 
   window.addEventListener('keydown', onKeyDown, true);
+  const stopPanelPropagation = (e: Event): void => {
+    e.stopPropagation();
+  };
+  panel.addEventListener('pointerdown', stopPanelPropagation);
+  panel.addEventListener('pointermove', stopPanelPropagation);
+  panel.addEventListener('touchstart', stopPanelPropagation, { passive: true });
+  panel.addEventListener('touchmove', stopPanelPropagation, { passive: true });
+  panel.addEventListener('wheel', stopPanelPropagation, { passive: true });
+
   panel.addEventListener('keydown', (e) => {
     if (e.key !== 'F5' && e.key !== '`' && e.key !== 'Escape') {
       e.stopPropagation();

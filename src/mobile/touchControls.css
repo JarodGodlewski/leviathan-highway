@@ -1,0 +1,611 @@
+/* Leviathan Highway: Mobile Multi-Touch Controls
+ * Industrial obsidian/amber/cyan glass aesthetic matching tweak-hud/styles.css.
+ */
+
+#touch-controls-root {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: none;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  font-family: var(--lh-sans, 'Inter', 'Bahnschrift', 'Segoe UI', system-ui, sans-serif);
+  color: var(--lh-text, #e2e8f0);
+}
+
+body.lh-touch-active #touch-controls-root,
+#touch-controls-root.is-touch-active {
+  display: block;
+}
+
+#touch-controls-root.is-modal-open {
+  opacity: 0.12;
+  pointer-events: none;
+}
+
+#touch-controls-root.is-modal-open #touch-stick-zone,
+#touch-controls-root.is-modal-open #touch-action-root {
+  pointer-events: none;
+}
+
+#touch-controls-root * {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#touch-controls-root [hidden] {
+  display: none !important;
+}
+
+/* Left Virtual Analog Thumbstick */
+#touch-stick-zone {
+  position: fixed;
+  left: calc(16px + env(safe-area-inset-left, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: 128px;
+  height: 128px;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#touch-stick-base {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: radial-gradient(circle at 50% 45%, rgba(15, 23, 32, 0.54) 0%, rgba(11, 15, 20, 0.80) 76%);
+  border: 1.5px solid rgba(148, 163, 184, 0.34);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 18px rgba(11, 15, 20, 0.65);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+#touch-stick-zone.is-active #touch-stick-base {
+  border-color: rgba(245, 158, 11, 0.72);
+  box-shadow:
+    0 8px 26px rgba(0, 0, 0, 0.55),
+    0 0 18px rgba(245, 158, 11, 0.22),
+    inset 0 0 18px rgba(245, 158, 11, 0.12);
+}
+
+#touch-stick-zone.is-sprint #touch-stick-base {
+  border-color: rgba(34, 211, 238, 0.85);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.58),
+    0 0 22px rgba(34, 211, 238, 0.32),
+    inset 0 0 18px rgba(34, 211, 238, 0.16);
+}
+
+/* Cardinal tick hints inside the stick housing */
+#touch-stick-base::before {
+  content: '';
+  position: absolute;
+  inset: 14px;
+  border-radius: 999px;
+  border: 1px dashed rgba(148, 163, 184, 0.2);
+  pointer-events: none;
+}
+
+.lh-stick-hint {
+  position: absolute;
+  font-family: var(--lh-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(148, 163, 184, 0.65);
+  pointer-events: none;
+}
+
+.lh-stick-hint-n {
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lh-stick-hint-s {
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+#touch-stick-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  background: linear-gradient(145deg, rgba(30, 41, 59, 0.94), rgba(11, 15, 20, 0.94));
+  border: 2px solid rgba(245, 158, 11, 0.65);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transform: translate3d(0px, 0px, 0px);
+  will-change: transform;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.1s ease, background 0.1s ease;
+}
+
+#touch-stick-knob::after {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+}
+
+#touch-stick-zone.is-sprint #touch-stick-knob {
+  border-color: rgba(34, 211, 238, 0.92);
+}
+
+#touch-stick-zone.is-sprint #touch-stick-knob::after {
+  background: #22d3ee;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.75);
+}
+
+/* Right Ergonomic Action Cluster */
+#touch-action-root {
+  position: fixed;
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  pointer-events: none;
+  touch-action: none;
+}
+
+#touch-shared-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.lh-touch-cluster {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.lh-touch-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.lh-touch-row-signs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(44px, 1fr));
+  gap: 6px;
+}
+
+/* Base Industrial Glass Button */
+.lh-touch-btn {
+  position: relative;
+  overflow: hidden;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(148, 163, 184, 0.34);
+  background: rgba(11, 15, 20, 0.76);
+  color: #e2e8f0;
+  font-family: var(--lh-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.05;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  backdrop-filter: blur(8px);
+  box-shadow:
+    0 5px 16px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 0.07s ease, border-color 0.1s ease, background-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.lh-touch-btn:active,
+.lh-touch-btn.is-pressed {
+  transform: scale(0.92);
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #f59e0b;
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.52),
+    0 0 14px rgba(245, 158, 11, 0.36);
+}
+
+.lh-touch-btn-label {
+  position: relative;
+  z-index: 2;
+  white-space: nowrap;
+}
+
+.lh-touch-btn-sub {
+  position: relative;
+  z-index: 2;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(148, 163, 184, 0.85);
+}
+
+/* Primary Color Accents */
+.lh-touch-accent-amber {
+  border-color: rgba(245, 158, 11, 0.58);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.18), rgba(11, 15, 20, 0.84));
+}
+
+.lh-touch-accent-cyan {
+  border-color: rgba(34, 211, 238, 0.56);
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.16), rgba(11, 15, 20, 0.84));
+}
+
+.lh-touch-accent-cyan:active,
+.lh-touch-accent-cyan.is-pressed {
+  background: rgba(34, 211, 238, 0.28);
+  border-color: #22d3ee;
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.42);
+}
+
+.lh-touch-accent-crimson {
+  border-color: rgba(239, 68, 68, 0.58);
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.18), rgba(11, 15, 20, 0.84));
+}
+
+.lh-touch-accent-crimson:active,
+.lh-touch-accent-crimson.is-pressed {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: #ef4444;
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.42);
+}
+
+/* Shared Persistent Pills */
+#touch-btn-swap {
+  min-width: 82px;
+  min-height: 44px;
+  border-radius: 999px;
+  border-color: rgba(34, 211, 238, 0.68);
+  background: rgba(11, 15, 20, 0.86);
+  color: #22d3ee;
+  flex-direction: row;
+  gap: 5px;
+  padding: 0 14px;
+}
+
+#touch-btn-swap .lh-touch-btn-sub {
+  color: #e2e8f0;
+  font-size: 9px;
+}
+
+#touch-btn-context {
+  min-width: 86px;
+  min-height: 44px;
+  border-radius: 999px;
+  padding: 0 14px;
+  font-size: 11px;
+  font-weight: 800;
+  animation: lh-context-pulse 1.15s ease-in-out infinite alternate;
+}
+
+#touch-btn-context.is-prep {
+  border-color: rgba(245, 158, 11, 0.9);
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+}
+
+#touch-btn-context.is-hijack {
+  border-color: rgba(34, 211, 238, 0.95);
+  background: rgba(34, 211, 238, 0.26);
+  color: #ecfeff;
+}
+
+@keyframes lh-context-pulse {
+  from {
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.28), 0 4px 12px rgba(0, 0, 0, 0.5);
+  }
+  to {
+    box-shadow: 0 0 20px rgba(34, 211, 238, 0.52), 0 4px 14px rgba(0, 0, 0, 0.58);
+  }
+}
+
+/* LUX Cluster */
+#touch-btn-ride {
+  flex: 1;
+  min-height: 46px;
+}
+
+#touch-btn-ride.is-coral {
+  border-color: rgba(245, 158, 11, 0.8);
+  color: #fcd34d;
+}
+
+#touch-btn-nitro {
+  flex: 1.15;
+  min-height: 46px;
+}
+
+#touch-btn-harpoon {
+  flex: 1;
+  min-height: 50px;
+}
+
+#touch-btn-harpoon.is-flying {
+  border-color: rgba(245, 158, 11, 0.42);
+  color: rgba(245, 158, 11, 0.85);
+}
+
+#touch-btn-harpoon.is-latched {
+  border-color: rgba(34, 211, 238, 0.92);
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.28), rgba(11, 15, 20, 0.86));
+  color: #ecfeff;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.34), 0 5px 16px rgba(0, 0, 0, 0.5);
+}
+
+#touch-btn-cut {
+  flex: 0 0 62px;
+  min-height: 50px;
+}
+
+#touch-btn-drift {
+  flex: 0 0 92px;
+  min-height: 60px;
+}
+
+#touch-btn-gas {
+  flex: 1;
+  min-height: 64px;
+  font-size: 13px;
+  color: #fef3c7;
+}
+
+/* VANE Cluster */
+.lh-touch-btn-sign {
+  min-height: 48px;
+  padding: 4px 2px;
+  font-size: 10px;
+  border-color: rgba(148, 163, 184, 0.38);
+}
+
+.lh-touch-btn-sign.is-ready-arc {
+  border-color: rgba(34, 211, 238, 0.55);
+}
+
+.lh-touch-btn-sign.is-ready-slag {
+  border-color: rgba(239, 68, 68, 0.58);
+}
+
+.lh-touch-btn-sign.is-ready-ward {
+  border-color: rgba(132, 204, 22, 0.58);
+}
+
+.lh-touch-btn-sign.is-ready-hex {
+  border-color: rgba(245, 158, 11, 0.58);
+}
+
+.lh-touch-btn-sign.is-cooldown {
+  border-color: rgba(148, 163, 184, 0.22);
+  color: rgba(148, 163, 184, 0.72);
+}
+
+.lh-touch-btn-sign.is-ward-active {
+  border-color: rgba(132, 204, 22, 0.92);
+  box-shadow: 0 0 12px rgba(132, 204, 22, 0.32);
+}
+
+.lh-touch-cd-fill {
+  position: absolute;
+  inset: 0;
+  background: rgba(11, 15, 20, 0.72);
+  border-top: 1px solid rgba(245, 158, 11, 0.45);
+  transform-origin: bottom center;
+  transform: scaleY(0);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.lh-touch-cd-badge {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  z-index: 3;
+  font-size: 9px;
+  font-weight: 800;
+  color: #f59e0b;
+  pointer-events: none;
+}
+
+#touch-btn-sight,
+#touch-btn-parry,
+#touch-btn-dodge {
+  flex: 1;
+  min-height: 46px;
+}
+
+#touch-btn-heavy {
+  flex: 0 0 100px;
+  min-height: 58px;
+}
+
+#touch-btn-strike {
+  flex: 1;
+  min-height: 62px;
+  font-size: 13px;
+  color: #fef3c7;
+}
+
+#touch-btn-strike.is-berserk,
+#touch-btn-heavy.is-berserk {
+  border-color: rgba(132, 204, 22, 0.85);
+  box-shadow: 0 0 16px rgba(132, 204, 22, 0.32), 0 5px 16px rgba(0, 0, 0, 0.5);
+}
+
+/* Compact Landscape Phones (e.g. 667x375, 844x390) */
+@media (max-height: 500px) {
+  #touch-stick-zone {
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: 112px;
+    height: 112px;
+  }
+
+  #touch-stick-knob {
+    width: 42px;
+    height: 42px;
+  }
+
+  #touch-action-root {
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    width: 262px;
+    gap: 6px;
+  }
+
+  .lh-touch-cluster,
+  .lh-touch-row,
+  #touch-shared-row {
+    gap: 6px;
+  }
+
+  .lh-touch-btn {
+    padding: 4px 6px;
+    border-radius: 9px;
+  }
+
+  #touch-btn-gas,
+  #touch-btn-strike {
+    min-height: 54px;
+    font-size: 12px;
+  }
+
+  #touch-btn-drift,
+  #touch-btn-heavy {
+    min-height: 52px;
+  }
+
+  #touch-btn-harpoon,
+  #touch-btn-cut {
+    min-height: 46px;
+  }
+
+  #touch-btn-ride,
+  #touch-btn-nitro,
+  #touch-btn-sight,
+  #touch-btn-parry,
+  #touch-btn-dodge,
+  .lh-touch-btn-sign {
+    min-height: 44px;
+  }
+}
+
+/* Portrait Phones (e.g. 360x740, 390x844) - guaranteed non-overlapping footprint */
+@media (max-width: 640px) {
+  #touch-stick-zone {
+    left: calc(8px + env(safe-area-inset-left, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: 104px;
+    height: 104px;
+  }
+
+  #touch-stick-knob {
+    width: 40px;
+    height: 40px;
+  }
+
+  #touch-action-root {
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    width: 216px;
+    gap: 6px;
+  }
+
+  .lh-touch-cluster,
+  .lh-touch-row,
+  #touch-shared-row {
+    gap: 5px;
+  }
+
+  .lh-touch-row-signs {
+    gap: 4px;
+  }
+
+  .lh-touch-btn {
+    padding: 4px 4px;
+    font-size: 10px;
+    border-radius: 8px;
+  }
+
+  .lh-touch-btn-sign {
+    font-size: 9px;
+    min-height: 44px;
+  }
+
+  #touch-btn-swap,
+  #touch-btn-context {
+    min-width: 72px;
+    padding: 0 10px;
+    font-size: 10px;
+  }
+
+  #touch-btn-drift {
+    flex: 0 0 74px;
+    min-height: 52px;
+  }
+
+  #touch-btn-gas {
+    min-height: 56px;
+    font-size: 12px;
+  }
+
+  #touch-btn-heavy {
+    flex: 0 0 76px;
+    min-height: 50px;
+  }
+
+  #touch-btn-strike {
+    min-height: 54px;
+    font-size: 12px;
+  }
+
+  #touch-btn-cut {
+    flex: 0 0 50px;
+    min-height: 46px;
+  }
+
+  #touch-btn-harpoon {
+    min-height: 46px;
+  }
+
+  #touch-btn-ride,
+  #touch-btn-nitro,
+  #touch-btn-sight,
+  #touch-btn-parry,
+  #touch-btn-dodge {
+    min-height: 44px;
+  }
+}

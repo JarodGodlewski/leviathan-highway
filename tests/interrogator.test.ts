@@ -4,9 +4,12 @@ import { describe, expect, it } from 'vitest';
 import {
   FIXED_DT,
   FIXED_DT_MS,
+  applyRadialDeadzone,
+  clearTouchQueuedActions,
   type DamagePayload,
   type FixedTickContext
 } from '../contracts';
+import { applyMobileInputToWorld, createInitialMobileInputState } from '../src/mobile/touchControls';
 import { fireHarpoonAtTarget, stepRigSystem } from '../src/rig';
 import { resolveIncomingDamageToStalker, stepStalkerSystem, triggerHotSwap } from '../src/stalker';
 import { stepConvoyBeastSystem } from '../src/convoy-beast';
@@ -364,5 +367,79 @@ describe('LEVIATHAN HIGHWAY: Wave 2 Interrogator Audit', () => {
     expect(world.rig.mountedTrophy).toBe('KRAKEN_HOUND_HEAD');
     expect(hasEvent(world, 'BEAST_SLAIN')).toBe(true);
     expect(hasEvent(world, 'BEAST_DISMEMBERED')).toBe(true);
+  });
+
+  it('Suite 7: Mobile touch input proof (deadzone, LUX/VANE analog mapping, auto-sprint, pointerId isolation)', () => {
+    const mobile = createInitialMobileInputState();
+    mobile.touchActive = true;
+
+    // 1. Radial deadzone suppresses drift below 0.08 and clamps diagonal > maxRadius to magnitude 1.0
+    applyRadialDeadzone(2, 1, 44, 0.08, mobile.stick);
+    expect(mobile.stick.magnitude).toBe(0);
+    expect(mobile.stick.normX).toBe(0);
+    expect(mobile.stick.normY).toBe(0);
+
+    applyRadialDeadzone(Number.NaN, 10, 44, 0.08, mobile.stick);
+    expect(Number.isFinite(mobile.stick.normX)).toBe(true);
+    expect(Number.isFinite(mobile.stick.normY)).toBe(true);
+
+    applyRadialDeadzone(60, -60, 44, 0.08, mobile.stick);
+    expect(mobile.stick.magnitude).toBeCloseTo(1.0, 5);
+    expect(Math.hypot(mobile.stick.normX, mobile.stick.normY)).toBeCloseTo(1.0, 5);
+
+    // 2. LUX analog driving + drift + nitro + harpoon + simultaneous camera orbit isolation
+    const world = createInitialWorldState();
+    world.input.throttle = 0;
+    world.input.brake = 0;
+    world.input.steer = 0;
+    world.input.cameraYawDelta = 0;
+    world.input.cameraPitchDelta = 0;
+
+    mobile.stick.active = true;
+    mobile.stick.pointerId = 1;
+    mobile.lookPointerId = 2;
+    expect(mobile.stick.pointerId).not.toBe(mobile.lookPointerId);
+
+    applyRadialDeadzone(28, -44, 44, 0.08, mobile.stick);
+    mobile.actions.driftHeld = true;
+    mobile.actions.nitroHeld = true;
+    mobile.actions.harpoonReelHeld = true;
+    mobile.actions.harpoonFireQueued = true;
+    mobile.actions.lookYawDelta = 0.25;
+    mobile.actions.lookPitchDelta = -0.12;
+
+    applyMobileInputToWorld(mobile, world.input, 'LUX');
+    expect(world.input.steer).toBeGreaterThan(0.2);
+    expect(world.input.throttle).toBeGreaterThan(0.6);
+    expect(world.input.handbrake).toBe(true);
+    expect(world.input.nitro).toBe(true);
+    expect(world.input.harpoonReelHeld).toBe(true);
+    expect(world.input.cameraYawDelta).toBeCloseTo(0.25, 5);
+    expect(world.input.cameraPitchDelta).toBeCloseTo(-0.12, 5);
+    // harpoonFireQueued stays set until main.ts invokes fireHarpoonAtTarget and clears
+    expect(mobile.actions.harpoonFireQueued).toBe(true);
+
+    clearTouchQueuedActions(mobile.actions);
+    expect(mobile.actions.harpoonFireQueued).toBe(false);
+    expect(mobile.actions.lookYawDelta).toBe(0);
+
+    // 3. VANE 360-deg analog move, >0.88 auto-sprint, dodge/parry/Sign one-shots
+    world.input.moveX = 0;
+    world.input.moveZ = 0;
+    world.input.sprint = false;
+    world.input.dodgePressed = false;
+    world.input.parryPressed = false;
+    world.input.sign1Pressed = false;
+
+    applyRadialDeadzone(0, -44, 44, 0.08, mobile.stick);
+    mobile.actions.dodgeQueued = true;
+    mobile.actions.parryQueued = true;
+    mobile.actions.sign1Queued = true;
+    applyMobileInputToWorld(mobile, world.input, 'VANE');
+    expect(world.input.moveZ).toBeCloseTo(1.0, 5);
+    expect(world.input.sprint).toBe(true);
+    expect(world.input.dodgePressed).toBe(true);
+    expect(world.input.parryPressed).toBe(true);
+    expect(world.input.sign1Pressed).toBe(true);
   });
 });

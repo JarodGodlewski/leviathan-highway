@@ -68,3 +68,8 @@ Highway spline loop (`loopLength = 4800m`) connects two distinct biomes with zer
 3. **Harpoon Proof (>80 mph):** Latches moving tanker plate at `>80 mph`, applies yaw torque to both bodies, detaches plate above break force.
 4. **Hot-Swap & Camera Proof:** `0`-tick control handoff at `>105 mph` with immediate AI takeover and `Number.isFinite` camera vectors over 600 frames.
 5. **Frame Budget Proof:** 1,800 full `stepWorldFixedTick` ticks with `p99 < 16.6ms`.
+
+## 6. Wave 4: Three.js Max 3D Overhaul & Mobile Playability
+- **Renderer (`src/render/`):** Procedural `CanvasTexture` PBR maps (`proceduralTextures.ts`), sunset-to-hurricane sky dome, ocean/coral environment & landmarks (`worldEnvironment.ts`), articulated Fury-Rig/Vane/Tanker/Kraken-Hound 3D meshes with grounded contact shadows (`entityModels.ts`), zero-alloc `InstancedMesh` tire smoke, sparks, lightning bolts, and tension-colored harpoon cable (`vfxPool.ts`). Dynamic DPR cap (`1.5x` mobile / `2.0x` desktop, stepping to `1.0x` if rolling `perfFrameMs > 24ms`).
+- **Mobile Multi-Touch (`src/mobile/`):** `pointerId`-isolated dual-stick touch system with radial deadzone, center-canvas camera orbit, and live context-switching right action clusters (`LUX` driving vs `VANE` combat + Bio-Signs + `SWAP`), plus responsive `100dvh` safe-area HUD and scrollable drawers (`src/tweak-hud/`).
+- **Proxy Config:** `server.allowedHosts: true` and `preview.allowedHosts: true` in `vite.config.ts` for remote mobile preview hosting.

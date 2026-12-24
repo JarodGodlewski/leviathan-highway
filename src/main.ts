@@ -1,6 +1,14 @@
 import './tweak-hud/styles.css';
-import { FIXED_DT, FIXED_DT_MS, type FixedTickContext } from '../contracts';
+import './mobile/touchControls.css';
+import {
+  FIXED_DT,
+  FIXED_DT_MS,
+  clearTouchQueuedActions,
+  clamp,
+  type FixedTickContext
+} from '../contracts';
 import { createSynthAudio } from './audio/synthAudio';
+import { applyMobileInputToWorld, mountTouchControls } from './mobile/touchControls';
 import { createSceneRenderer } from './render/sceneRenderer';
 import { fireHarpoonAtTarget } from './rig';
 import {
@@ -28,6 +36,18 @@ const audio = createSynthAudio();
 const keysHeld = new Set<string>();
 let tickCounter = 0;
 
+const touchControls = mountTouchControls(appRoot, {
+  onResumeAudio: () => audio.resume(),
+  onHotSwap: () => {
+    audio.resume();
+    triggerHotSwap(world, tickCounter);
+  },
+  onQuickPrep: () => {
+    audio.resume();
+    runQuickPrep(world, tickCounter);
+  }
+});
+
 const hud = mountHudAndTweakUI(world, {
   onHotSwap: () => {
     audio.resume();
@@ -46,7 +66,8 @@ const hud = mountHudAndTweakUI(world, {
     commitMoralChoice(world, outcome, tickCounter);
   },
   onToggleMute: () => audio.toggleMute(),
-  onResumeAudio: () => audio.resume()
+  onResumeAudio: () => audio.resume(),
+  onToggleTouchMode: () => touchControls.toggleTouchMode()
 });
 
 function isTypingTarget(el: EventTarget | null): boolean {
@@ -139,6 +160,7 @@ window.addEventListener('keyup', (e: KeyboardEvent) => {
 });
 
 window.addEventListener('pointerdown', (e: PointerEvent) => {
+  if (e.pointerType === 'touch') return; // Touch combat/harpoon handled by touch clusters & canvas orbit
   audio.resume();
   if (e.target !== appRoot.querySelector('canvas')) return;
   if (world.activeProtagonist === 'VANE') {
@@ -159,6 +181,10 @@ window.addEventListener('resize', () => {
   renderer.resize(window.innerWidth, window.innerHeight);
 });
 
+window.addEventListener('orientationchange', () => {
+  renderer.resize(window.innerWidth, window.innerHeight);
+});
+
 function pollHeldInputs(): void {
   const inp = world.input;
   const up = keysHeld.has('KeyW') || keysHeld.has('ArrowUp');
@@ -176,11 +202,22 @@ function pollHeldInputs(): void {
   inp.moveX = (right ? 1 : 0) - (left ? 1 : 0);
   inp.moveZ = (up ? 1 : 0) - (down ? 1 : 0);
   inp.sprint = keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight');
+
+  // Merge capacitive multi-touch dual-stick & cluster input cleanly
+  applyMobileInputToWorld(touchControls.state, inp, world.activeProtagonist);
+  inp.throttle = clamp(inp.throttle, 0, 1);
+  inp.brake = clamp(inp.brake, 0, 1);
+  inp.steer = clamp(inp.steer, -1, 1);
 }
 
-// Read-only diagnostics handle for automated verification
+// Read-only diagnostics handles for automated verification
 Object.defineProperty(window, '__LEVIATHAN_WORLD__', {
   value: world,
+  configurable: false,
+  writable: false
+});
+Object.defineProperty(window, '__LEVIATHAN_MOBILE__', {
+  value: touchControls.state,
   configurable: false,
   writable: false
 });
@@ -210,6 +247,10 @@ function frame(now: number): void {
     tickCtx.tick = tickCounter;
     tickCtx.elapsedSec = tickCounter * FIXED_DT;
 
+    if (steps === 0 && touchControls.state.actions.harpoonFireQueued) {
+      fireHarpoonAtTarget(world);
+    }
+
     const t0 = performance.now();
     stepWorldFixedTick(world, tickCtx);
     stepCausewayJob(world, FIXED_DT, tickCounter);
@@ -217,6 +258,10 @@ function frame(now: number): void {
 
     audio.update(world, FIXED_DT);
     clearWorldFrameEvents(world);
+
+    if (steps === 0) {
+      clearTouchQueuedActions(touchControls.state.actions);
+    }
 
     accumulator -= FIXED_DT;
     steps++;
@@ -233,6 +278,7 @@ function frame(now: number): void {
     fpsTimer = 0;
   }
 
+  touchControls.update(world);
   hud.update(world);
   requestAnimationFrame(frame);
 }

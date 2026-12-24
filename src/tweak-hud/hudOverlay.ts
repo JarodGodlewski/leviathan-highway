@@ -22,6 +22,7 @@ export interface HudCallbacks {
   onCommitMoralChoice: (outcome: 'CARTEL_SYNDICATE' | 'REFUGEE_COMMUNE' | 'VICE_NIGHTCLUB') => void;
   onToggleMute: () => boolean;
   onResumeAudio: () => void;
+  onToggleTouchMode?: () => boolean;
 }
 
 export interface HudController {
@@ -119,6 +120,16 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
+function isolateHudInteraction(el: HTMLElement): void {
+  const stop = (e: Event): void => {
+    e.stopPropagation();
+  };
+  el.addEventListener('pointerdown', stop);
+  el.addEventListener('touchstart', stop, { passive: true });
+  el.addEventListener('touchmove', stop, { passive: true });
+  el.addEventListener('wheel', stop, { passive: true });
+}
+
 function isHarpoonTargetInRange(world: WorldState): boolean {
   const maxRange = world.tuning.harpoonMaxRangeM;
   if (world.beast.state !== 'DORMANT_SPOOR' && world.beast.state !== 'SLAIN_HARVESTABLE') {
@@ -209,6 +220,9 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   const btnPrep = mkTopBtn('btn-quick-prep', 'PREP [G]');
   const btnSwap = mkTopBtn('btn-hot-swap', 'SWAP [TAB]');
   const btnBones = mkTopBtn('btn-reef-bones', 'REEF-BONES [B]', 'lh-btn-amber');
+  const btnTouch = mkTopBtn('btn-touch-toggle', 'TOUCH');
+  btnTouch.setAttribute('aria-pressed', 'false');
+  btnTouch.setAttribute('title', 'Toggle Touch Controls');
   const btnMute = mkTopBtn('btn-mute-audio', 'MUTE');
   const btnF5 = mkTopBtn('btn-f5-toggle', 'F5 TWEAK');
 
@@ -222,12 +236,14 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   topControls.appendChild(btnPrep);
   topControls.appendChild(btnSwap);
   topControls.appendChild(btnBones);
+  topControls.appendChild(btnTouch);
   topControls.appendChild(btnMute);
   topControls.appendChild(btnF5);
   topControls.appendChild(fpsEl);
 
   topBar.appendChild(topLeft);
   topBar.appendChild(topControls);
+  isolateHudInteraction(topBar);
   root.appendChild(topBar);
 
   // Quest Banner
@@ -417,7 +433,7 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
 
   const keyHintsEl = document.createElement('div');
   keyHintsEl.id = 'hud-key-hints';
-  keyHintsEl.className = 'lh-card';
+  keyHintsEl.className = 'lh-card lh-key-hints';
   keyHintsEl.textContent = 'WASD Drive/Move · Space Drift/Dodge · Shift Nitro · F Harpoon · R Reel · V Witch-Sight · 1-4 Signs · G Prep · TAB Swap · B Bones · F5 Tweak';
 
   bottomLeft.appendChild(rigPanel);
@@ -649,6 +665,7 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   moralBox.appendChild(moralHeader);
   moralBox.appendChild(factionGrid);
   moralModal.appendChild(moralBox);
+  isolateHudInteraction(moralModal);
   root.appendChild(moralModal);
 
   // ---------------- REEF-BONES MODAL ----------------
@@ -734,6 +751,7 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   betLbl.textContent = 'BET';
   const rbBetInput = document.createElement('input');
   rbBetInput.type = 'number';
+  rbBetInput.inputMode = 'numeric';
   rbBetInput.id = 'rb-bet-input';
   rbBetInput.min = '25';
   rbBetInput.step = '25';
@@ -816,6 +834,7 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   rbBox.appendChild(rbStatusEl);
   rbBox.appendChild(rbActions);
   rbModal.appendChild(rbBox);
+  isolateHudInteraction(rbModal);
   root.appendChild(rbModal);
 
   // ---------------- F5 TWEAK PANEL ----------------
@@ -898,6 +917,21 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
     callbacks.onResumeAudio();
     toggleReefBones();
   });
+  function syncTouchButton(active: boolean): void {
+    btnTouch.classList.toggle('is-touch-active', active);
+    btnTouch.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+
+  let lastBodyTouchActive = document.body.classList.contains('lh-touch-active');
+  syncTouchButton(lastBodyTouchActive);
+
+  btnTouch.addEventListener('click', () => {
+    callbacks.onResumeAudio();
+    const result = callbacks.onToggleTouchMode?.();
+    const bodyActive = document.body.classList.contains('lh-touch-active');
+    lastBodyTouchActive = bodyActive;
+    syncTouchButton(typeof result === 'boolean' ? result : bodyActive);
+  });
   btnMute.addEventListener('click', () => {
     callbacks.onResumeAudio();
     const muted = callbacks.onToggleMute();
@@ -975,6 +1009,12 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   let lastWarpOpacity = '';
 
   function update(w: WorldState): void {
+    const bodyTouchActive = document.body.classList.contains('lh-touch-active');
+    if (bodyTouchActive !== lastBodyTouchActive) {
+      lastBodyTouchActive = bodyTouchActive;
+      syncTouchButton(bodyTouchActive);
+    }
+
     // Top bar
     if (w.activeProtagonist !== lastProtag) {
       lastProtag = w.activeProtagonist;
