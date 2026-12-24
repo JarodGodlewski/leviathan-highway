@@ -23,6 +23,7 @@ export interface HudCallbacks {
   onToggleMute: () => boolean;
   onResumeAudio: () => void;
   onToggleTouchMode?: () => boolean;
+  onCycleGraphicsQuality?: () => string;
 }
 
 export interface HudController {
@@ -223,6 +224,8 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   const btnTouch = mkTopBtn('btn-touch-toggle', 'TOUCH');
   btnTouch.setAttribute('aria-pressed', 'false');
   btnTouch.setAttribute('title', 'Toggle Touch Controls');
+  const btnGfx = mkTopBtn('btn-gfx-tier', 'GFX: AUTO');
+  btnGfx.setAttribute('title', 'Cycle Graphics Quality Tier [P]');
   const btnMute = mkTopBtn('btn-mute-audio', 'MUTE');
   const btnF5 = mkTopBtn('btn-f5-toggle', 'F5 TWEAK');
 
@@ -237,6 +240,7 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
   topControls.appendChild(btnSwap);
   topControls.appendChild(btnBones);
   topControls.appendChild(btnTouch);
+  topControls.appendChild(btnGfx);
   topControls.appendChild(btnMute);
   topControls.appendChild(btnF5);
   topControls.appendChild(fpsEl);
@@ -931,6 +935,13 @@ export function mountHudAndTweakUI(world: WorldState, callbacks: HudCallbacks): 
     const bodyActive = document.body.classList.contains('lh-touch-active');
     lastBodyTouchActive = bodyActive;
     syncTouchButton(typeof result === 'boolean' ? result : bodyActive);
+  });
+  btnGfx.addEventListener('click', () => {
+    callbacks.onResumeAudio();
+    const label = callbacks.onCycleGraphicsQuality?.();
+    if (typeof label === 'string') {
+      btnGfx.textContent = label;
+    }
   });
   btnMute.addEventListener('click', () => {
     callbacks.onResumeAudio();

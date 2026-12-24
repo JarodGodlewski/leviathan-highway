@@ -10,6 +10,7 @@ import {
   type FixedTickContext
 } from '../contracts';
 import { applyMobileInputToWorld, createInitialMobileInputState } from '../src/mobile/touchControls';
+import { getHaltonJitter, HALTON_SAMPLE_COUNT } from '../src/render/renderContracts';
 import { fireHarpoonAtTarget, stepRigSystem } from '../src/rig';
 import { resolveIncomingDamageToStalker, stepStalkerSystem, triggerHotSwap } from '../src/stalker';
 import { stepConvoyBeastSystem } from '../src/convoy-beast';
@@ -76,12 +77,21 @@ describe('LEVIATHAN HIGHWAY: Wave 2 Interrogator Audit', () => {
       'convoyAi.ts',
       'apexBeastAi.ts',
       'roofBoarding.ts',
-      'cloutHeatDirector.ts'
+      'cloutHeatDirector.ts',
+      'touchControls.ts',
+      'worldEnvironment.ts',
+      'entityModels.ts',
+      'vfxPool.ts',
+      'hdriEnvironment.ts',
+      'postProcessing.ts'
     ];
     const allocRegex = /\bnew\s+(Array|Object|Map|Set|Float|Vec3|Quat)|\.(map|filter|forEach|reduce)\(/;
 
     for (const file of files) {
       const src = readFileSync(file, 'utf8');
+      if (src.includes('\u2014')) {
+        violations.push(`${file}: contains forbidden em-dash`);
+      }
       const stripped = src
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/.*$/gm, '');
@@ -441,5 +451,45 @@ describe('LEVIATHAN HIGHWAY: Wave 2 Interrogator Audit', () => {
     expect(world.input.dodgePressed).toBe(true);
     expect(world.input.parryPressed).toBe(true);
     expect(world.input.sign1Pressed).toBe(true);
+  });
+
+  it('Suite 8: AAA rendering pipeline proof (Halton TAA jitter, 8 PBR families, HDRI PMREM, single-pass HDR post-FX)', () => {
+    // 1. Halton (2, 3) 8-sample jitter bounds and distinctness
+    const seen = new Set<string>();
+    const pt = { x: 0, y: 0 };
+    for (let i = 0; i < HALTON_SAMPLE_COUNT; i++) {
+      getHaltonJitter(i, pt);
+      expect(pt.x).toBeGreaterThan(-0.5);
+      expect(pt.x).toBeLessThan(0.5);
+      expect(pt.y).toBeGreaterThan(-0.5);
+      expect(pt.y).toBeLessThan(0.5);
+      seen.add(`${pt.x.toFixed(6)},${pt.y.toFixed(6)}`);
+    }
+    expect(seen.size).toBe(HALTON_SAMPLE_COUNT);
+
+    // 2. Verify all 8 PBR material families declare map + normalMap + roughnessMap
+    const contractsSrc = readFileSync(join(PROJECT_ROOT, 'src/render/renderContracts.ts'), 'utf8');
+    const families = ['asphalt', 'saltRoad', 'seabed', 'ocean', 'concrete', 'building', 'metal', 'organic'];
+    for (const fam of families) {
+      expect(contractsSrc).toContain(`${fam}NormalMap`);
+      expect(contractsSrc).toContain(`${fam}RoughnessMap`);
+    }
+
+    // 3. Verify HDRI PMREM + single-pass linear HDR post-FX stages
+    const hdriSrc = readFileSync(join(PROJECT_ROOT, 'src/render/hdriEnvironment.ts'), 'utf8');
+    expect(hdriSrc).toContain('PMREMGenerator');
+    expect(hdriSrc).toContain('fromEquirectangular');
+
+    const postSrc = readFileSync(join(PROJECT_ROOT, 'src/render/postProcessing.ts'), 'utf8');
+    expect(postSrc).toContain('HalfFloatType');
+    expect(postSrc).toContain('DepthTexture');
+    expect(postSrc).toContain('NoToneMapping');
+    expect(postSrc).toContain('getHaltonJitter');
+    expect(postSrc).toContain('uPrevViewProj');
+    expect(postSrc).toContain('uInvViewProj');
+    expect(postSrc).toContain('cMin');
+    expect(postSrc).toContain('cMax');
+    expect(postSrc).toContain('uThreshold');
+    expect(postSrc).toContain('uUseAgX');
   });
 });

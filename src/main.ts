@@ -60,6 +60,7 @@ const hud = mountHudAndTweakUI(world, {
   onJumpAct: (act) => {
     audio.resume();
     jumpToAct(world, act, tickCounter);
+    renderer.resetTemporalHistory();
   },
   onCommitMoralChoice: (outcome) => {
     audio.resume();
@@ -67,7 +68,8 @@ const hud = mountHudAndTweakUI(world, {
   },
   onToggleMute: () => audio.toggleMute(),
   onResumeAudio: () => audio.resume(),
-  onToggleTouchMode: () => touchControls.toggleTouchMode()
+  onToggleTouchMode: () => touchControls.toggleTouchMode(),
+  onCycleGraphicsQuality: () => renderer.cycleQualityTier()
 });
 
 function isTypingTarget(el: EventTarget | null): boolean {
@@ -138,6 +140,12 @@ window.addEventListener('keydown', (e: KeyboardEvent) => {
     case 'KeyQ':
       world.input.parryPressed = true;
       break;
+    case 'KeyP': {
+      const nextLabel = renderer.cycleQualityTier();
+      const gfxBtn = document.getElementById('btn-gfx-tier');
+      if (gfxBtn) gfxBtn.textContent = nextLabel;
+      break;
+    }
     case 'Digit1':
       world.input.sign1Pressed = true;
       break;
@@ -218,6 +226,11 @@ Object.defineProperty(window, '__LEVIATHAN_WORLD__', {
 });
 Object.defineProperty(window, '__LEVIATHAN_MOBILE__', {
   value: touchControls.state,
+  configurable: false,
+  writable: false
+});
+Object.defineProperty(window, '__LEVIATHAN_GFX__', {
+  value: renderer.getSettings(),
   configurable: false,
   writable: false
 });

@@ -2,21 +2,42 @@ import * as THREE from 'three';
 import {
   HIGHWAY_LOOP_LENGTH_M,
   clamp,
+  type QuestPhase,
   type SplineSample,
   type WorldState
 } from '../../contracts';
 import { sampleHighwaySpline } from '../convoy-beast';
 import { createEntityModels } from './entityModels';
+import { createHdriEnvironment } from './hdriEnvironment';
+import { createPostProcessingPipeline } from './postProcessing';
 import { createProceduralTextures } from './proceduralTextures';
+import {
+  createDefaultGraphicsSettings,
+  type ActiveRenderTier,
+  type GraphicsPipelineSettings,
+  type RenderQualityTier
+} from './renderContracts';
 import { createVfxPool } from './vfxPool';
 import { buildWorldEnvironment } from './worldEnvironment';
 
 export interface SceneRenderer {
   render: (world: WorldState, dt: number) => void;
   resize: (width: number, height: number) => void;
+  cycleQualityTier: () => string;
+  toggleToneMapping: () => string;
+  resetTemporalHistory: () => void;
+  getSettings: () => GraphicsPipelineSettings;
   isWebGL: () => boolean;
   dispose: () => void;
 }
+
+const SHADOW_MAP_SIZE = 1024;
+const SHADOW_ORTHO_HALF = 55;
+const SHADOW_WORLD_SPAN = SHADOW_ORTHO_HALF * 2;
+const SHADOW_TEXEL_SIZE = SHADOW_WORLD_SPAN / SHADOW_MAP_SIZE;
+const SUN_OFFSET_X = 95;
+const SUN_OFFSET_Y = 142;
+const SUN_OFFSET_Z = 72;
 
 const scratchSample: SplineSample = {
   s: 0,
@@ -34,6 +55,7 @@ const scratchFogLightning = new THREE.Color('#99e6ff');
 const scratchFogBlend = new THREE.Color();
 
 function createCanvas2DFallback(container: HTMLElement): SceneRenderer {
+  const settings = createDefaultGraphicsSettings();
   const canvas = document.createElement('canvas');
   canvas.style.width = '100%';
   canvas.style.height = '100%';
@@ -121,22 +143,30 @@ function createCanvas2DFallback(container: HTMLElement): SceneRenderer {
   return {
     render,
     resize,
+    cycleQualityTier: () => 'GFX: 2D',
+    toggleToneMapping: () => 'TM: NONE',
+    resetTemporalHistory: () => undefined,
+    getSettings: () => settings,
     isWebGL: () => false,
     dispose: () => canvas.remove()
   };
 }
 
-function getTargetDpr(width: number): number {
+function getTargetDpr(width: number, activeTier: ActiveRenderTier): number {
   const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  const maxCap = width <= 900 ? 1.5 : 2.0;
+  if (activeTier === 'MEDIUM') {
+    return 1.0;
+  }
+  const maxCap = activeTier === 'ULTRA' ? (width <= 900 ? 1.5 : 2.0) : width <= 900 ? 1.25 : 1.75;
   return Math.min(nativeDpr, maxCap);
 }
 
 export function createSceneRenderer(container: HTMLElement, world: WorldState): SceneRenderer {
+  const settings = createDefaultGraphicsSettings();
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: (container.clientWidth || 1280) > 640,
+      antialias: false, // Handled by motion-reprojected TAA + CAS in linear HDR pipeline
       powerPreference: 'high-performance'
     });
   } catch (err) {
@@ -146,17 +176,19 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
 
   const initW = Math.max(320, container.clientWidth || 1280);
   const initH = Math.max(200, container.clientHeight || 720);
-  let activeDpr = getTargetDpr(initW);
-  let dprSteppedDown = false;
-  let dprCheckTimer = 0;
+  let activeDpr = getTargetDpr(initW, settings.activeTier);
+  let slowFrameSec = 0;
+  let fastFrameSec = 0;
   let elapsedSec = 0;
   let camBankRad = 0;
+  let lastPhase: QuestPhase = world.quest.phase;
 
   renderer.setPixelRatio(activeDpr);
   renderer.setSize(initW, initH);
-  renderer.shadowMap.enabled = false;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.NoToneMapping; // Strictly tone-mapped once inside postProcessing.ts output pass
+  renderer.toneMappingExposure = settings.exposure;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.style.display = 'block';
   renderer.domElement.style.width = '100%';
@@ -165,62 +197,160 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const fog = new THREE.FogExp2(scratchFogVice.getHex(), 0.0008);
+  const fog = new THREE.FogExp2(scratchFogVice.getHex(), 0.00055);
   scene.fog = fog;
 
   const camera = new THREE.PerspectiveCamera(66, initW / initH, 0.5, 1900);
 
-  // Three-point outdoor coastal lighting (zero shadow map cost for 60-FPS mobile)
-  const hemi = new THREE.HemisphereLight('#a8e2ff', '#3a2e22', 1.45);
+  // Physically calibrated outdoor coastal lights paired with PMREM HDRI IBL
+  const hemi = new THREE.HemisphereLight('#a8e2ff', '#3a2e22', 0.92);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#ffd08a', 2.35);
-  sun.position.set(160, 240, 120);
+
+  const sun = new THREE.DirectionalLight('#ffd08a', 2.45);
+  sun.position.set(SUN_OFFSET_X, SUN_OFFSET_Y, SUN_OFFSET_Z);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+  sun.shadow.camera.near = 20;
+  sun.shadow.camera.far = 420;
+  sun.shadow.camera.left = -SHADOW_ORTHO_HALF;
+  sun.shadow.camera.right = SHADOW_ORTHO_HALF;
+  sun.shadow.camera.top = SHADOW_ORTHO_HALF;
+  sun.shadow.camera.bottom = -SHADOW_ORTHO_HALF;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.035;
   scene.add(sun);
-  const rim = new THREE.DirectionalLight('#38bdf8', 0.95);
+  scene.add(sun.target);
+
+  const rim = new THREE.DirectionalLight('#38bdf8', 0.85);
   rim.position.set(-140, 110, -180);
   scene.add(rim);
 
-  const textures = createProceduralTextures();
+  const hdri = createHdriEnvironment(renderer);
+  const textures = createProceduralTextures(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
   const environment = buildWorldEnvironment(scene, world, textures);
-  const entities = createEntityModels(scene, world, textures.contactShadowMap, textures.glowSpriteMap);
+  const entities = createEntityModels(scene, world, textures);
   const vfx = createVfxPool(scene, textures.glowSpriteMap);
+  const postFx = createPostProcessingPipeline(renderer, scene, camera);
+
+  function applyActiveTier(nextTier: ActiveRenderTier): void {
+    settings.activeTier = nextTier;
+    if (nextTier === 'ULTRA') {
+      settings.exposure = 1.15;
+      settings.envIntensity = 1.38;
+      settings.taaEnabled = true;
+      settings.motionBlurStrength = 0.72;
+      settings.bloomStrength = 0.36;
+      settings.bloomThreshold = 1.05;
+      settings.contactShadowStrength = 0.85;
+      settings.atmosphereStrength = 1.0;
+      settings.directionalShadows = true;
+    } else if (nextTier === 'HIGH') {
+      settings.exposure = 1.12;
+      settings.envIntensity = 1.25;
+      settings.taaEnabled = true;
+      settings.motionBlurStrength = 0.65;
+      settings.bloomStrength = 0.32;
+      settings.bloomThreshold = 1.08;
+      settings.contactShadowStrength = 0.75;
+      settings.atmosphereStrength = 1.0;
+      settings.directionalShadows = true;
+    } else {
+      settings.exposure = 1.12;
+      settings.envIntensity = 1.2;
+      settings.taaEnabled = false;
+      settings.motionBlurStrength = 0.52;
+      settings.bloomStrength = 0.28;
+      settings.bloomThreshold = 1.12;
+      settings.contactShadowStrength = 0.65;
+      settings.atmosphereStrength = 0.92;
+      settings.directionalShadows = false;
+    }
+
+    renderer.shadowMap.enabled = settings.directionalShadows;
+    sun.castShadow = settings.directionalShadows;
+    const w = Math.max(320, container.clientWidth || 1280);
+    const h = Math.max(200, container.clientHeight || 720);
+    const targetDpr = getTargetDpr(w, nextTier);
+    if (Math.abs(targetDpr - activeDpr) > 0.05) {
+      activeDpr = targetDpr;
+      renderer.setPixelRatio(activeDpr);
+      renderer.setSize(w, h);
+    }
+    postFx.resize(w, h, activeDpr);
+  }
+
+  function formatTierLabel(): string {
+    if (settings.qualityTier === 'AUTO') {
+      return `GFX: AUTO (${settings.activeTier === 'MEDIUM' ? 'MED' : settings.activeTier})`;
+    }
+    return `GFX: ${settings.qualityTier === 'MEDIUM' ? 'MED' : settings.qualityTier}`;
+  }
+
+  function cycleQualityTier(): string {
+    const order: readonly RenderQualityTier[] = ['AUTO', 'ULTRA', 'HIGH', 'MEDIUM'];
+    const idx = order.indexOf(settings.qualityTier);
+    const next = order[(idx + 1) % order.length];
+    settings.qualityTier = next;
+    slowFrameSec = 0;
+    fastFrameSec = 0;
+    if (next === 'AUTO') {
+      applyActiveTier('HIGH');
+    } else {
+      applyActiveTier(next);
+    }
+    postFx.resetHistory();
+    return formatTierLabel();
+  }
+
+  function toggleToneMapping(): string {
+    settings.toneMapping = settings.toneMapping === 'AGX' ? 'ACES' : 'AGX';
+    return `TM: ${settings.toneMapping}`;
+  }
 
   function resize(width: number, height: number): void {
     const w = Math.max(320, width);
     const h = Math.max(200, height);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    const targetDpr = dprSteppedDown ? 1.0 : getTargetDpr(w);
+    const targetDpr = getTargetDpr(w, settings.activeTier);
     if (Math.abs(targetDpr - activeDpr) > 0.05) {
       activeDpr = targetDpr;
       renderer.setPixelRatio(activeDpr);
     }
     renderer.setSize(w, h);
+    postFx.resize(w, h, activeDpr);
   }
 
   function render(worldState: WorldState, dt: number): void {
     const safeDt = dt > 0 && dt < 0.2 ? dt : 1 / 60;
     elapsedSec += safeDt;
 
-    // Dynamic DPR hysteresis for sustained 60-FPS mobile GPU performance
-    dprCheckTimer += safeDt;
-    if (dprCheckTimer >= 2.0) {
-      dprCheckTimer = 0;
-      const w = container.clientWidth || 1280;
-      if (!dprSteppedDown && worldState.perfFrameMs > 24 && activeDpr > 1.05) {
-        dprSteppedDown = true;
-        activeDpr = 1.0;
-        renderer.setPixelRatio(1.0);
-        renderer.setSize(w, Math.max(200, container.clientHeight || 720));
-      } else if (dprSteppedDown && worldState.perfFrameMs < 15) {
-        dprSteppedDown = false;
-        activeDpr = getTargetDpr(w);
-        renderer.setPixelRatio(activeDpr);
-        renderer.setSize(w, Math.max(200, container.clientHeight || 720));
+    if (worldState.quest.phase !== lastPhase) {
+      lastPhase = worldState.quest.phase;
+      postFx.resetHistory();
+    }
+
+    // Adaptive Quality Governor in AUTO mode (keeps HDRI, PBR, Bloom, Motion Blur, and AgX live)
+    if (settings.qualityTier === 'AUTO') {
+      if (worldState.perfFrameMs > 28) {
+        slowFrameSec += safeDt;
+        fastFrameSec = 0;
+        if (slowFrameSec >= 2.5 && settings.activeTier !== 'MEDIUM') {
+          applyActiveTier('MEDIUM');
+        }
+      } else if (worldState.perfFrameMs < 15.5) {
+        fastFrameSec += safeDt;
+        slowFrameSec = 0;
+        if (fastFrameSec >= 3.0 && settings.activeTier === 'MEDIUM') {
+          applyActiveTier('HIGH');
+        }
+      } else {
+        slowFrameSec = 0;
+        fastFrameSec = 0;
       }
     }
 
-    // Atmosphere & storm lighting modulation
+    // Atmosphere & storm lighting modulation (mild base fog complements post-FX Rayleigh/Mie aerial perspective)
     const storm = worldState.weather.stormIntensity;
     const flash = worldState.weather.lightningFlash;
     scratchFogBlend.copy(scratchFogVice).lerp(scratchFogStorm, storm);
@@ -228,9 +358,20 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
       scratchFogBlend.lerp(scratchFogLightning, flash * 0.45);
     }
     fog.color.copy(scratchFogBlend);
-    fog.density = 0.00075 + storm * 0.00115;
-    sun.intensity = 2.35 - storm * 0.75 + flash * 1.4;
-    hemi.intensity = 1.45 - storm * 0.15 + flash * 0.7;
+    fog.density = 0.00038 + storm * 0.00062;
+    sun.intensity = 2.45 - storm * 0.8 + flash * 1.6;
+    hemi.intensity = 0.92 - storm * 0.14 + flash * 0.55;
+    rim.intensity = 0.85 + storm * 0.35 + flash * 0.6;
+
+    // Snap directional shadow frustum center to shadow-texel grid around camera target
+    const snapX = Math.round(worldState.camera.target.x / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+    const snapZ = Math.round(worldState.camera.target.z / SHADOW_TEXEL_SIZE) * SHADOW_TEXEL_SIZE;
+    sun.target.position.set(snapX, 0, snapZ);
+    sun.position.set(snapX + SUN_OFFSET_X, SUN_OFFSET_Y, snapZ + SUN_OFFSET_Z);
+    sun.target.updateMatrixWorld();
+
+    // Update HDRI PMREM image-based lighting
+    hdri.update(scene, worldState, settings);
 
     // Camera sync (strictly lookAt for Three.js -Z forward convention) + speed-reactive drift bank
     camera.position.set(worldState.camera.pos.x, worldState.camera.pos.y, worldState.camera.pos.z);
@@ -254,18 +395,24 @@ export function createSceneRenderer(container: HTMLElement, world: WorldState): 
     entities.getHarpoonTurretWorldPos(scratchTurretPos);
     vfx.update(worldState, safeDt, elapsedSec, scratchTurretPos);
 
-    renderer.render(scene, camera);
+    postFx.render(worldState, settings, safeDt);
   }
 
   return {
     render,
     resize,
+    cycleQualityTier,
+    toggleToneMapping,
+    resetTemporalHistory: () => postFx.resetHistory(),
+    getSettings: () => settings,
     isWebGL: () => true,
     dispose: () => {
+      postFx.dispose();
       vfx.dispose();
       entities.dispose();
       environment.dispose();
       textures.dispose();
+      hdri.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     }

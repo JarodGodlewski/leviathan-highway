@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WorldState } from '../../contracts';
+import type { ProceduralTexturePack } from './renderContracts';
 
 export interface EntityModelsHandle {
   update: (world: WorldState, dt: number, elapsedSec: number) => void;
@@ -35,6 +36,14 @@ const COL_PLATE_BASE = new THREE.Color('#f59e0b');
 const COL_PLATE_DAMAGED = new THREE.Color('#ff4500');
 const COL_BEAST_EYE_IDLE = new THREE.Color('#22d3ee');
 const COL_BEAST_EYE_SLAM = new THREE.Color('#ff3333');
+const COL_BEAST_EYE_DEAD = new THREE.Color('#1e293b');
+const COL_SIREN_RED_ON = new THREE.Color('#ff2222');
+const COL_SIREN_RED_OFF = new THREE.Color('#3b0a0a');
+const COL_SIREN_CYAN_ON = new THREE.Color('#22f3ff');
+const COL_SIREN_CYAN_OFF = new THREE.Color('#0a2e38');
+const COL_BEACON_ON = new THREE.Color('#fbbf24');
+const COL_BEACON_OFF = new THREE.Color('#78350f');
+const COL_BLADE_IDLE_EMISSIVE = new THREE.Color('#64748b');
 
 function clampNum(v: number, min: number, max: number): number {
   if (v < min) return min;
@@ -79,14 +88,16 @@ interface WheelRigParts {
 interface ConvoyModelEntry {
   group: THREE.Group;
   shadow: THREE.Mesh;
+  shadowMat: THREE.MeshBasicMaterial;
+  shadowBaseOpacity: number;
   role: WorldState['convoy'][number]['role'];
   wheels: THREE.Group[];
   wheelRadius: number;
   wheelAngle: number;
   vatCoreMat: THREE.MeshStandardMaterial | null;
-  deckRailMat: THREE.MeshBasicMaterial | null;
-  flasherLeftMat: THREE.MeshBasicMaterial | null;
-  flasherRightMat: THREE.MeshBasicMaterial | null;
+  deckRailMat: THREE.MeshStandardMaterial | null;
+  flasherLeftMat: THREE.MeshStandardMaterial | null;
+  flasherRightMat: THREE.MeshStandardMaterial | null;
   flasherGlowLeft: THREE.Mesh | null;
   flasherGlowRight: THREE.Mesh | null;
   plates: THREE.Mesh[];
@@ -113,12 +124,25 @@ interface BeastLegRig {
 export function createEntityModels(
   scene: THREE.Scene,
   world: WorldState,
-  contactShadowMap: THREE.Texture,
-  glowSpriteMap: THREE.Texture
+  textures: ProceduralTexturePack
 ): EntityModelsHandle {
+  const {
+    contactShadowMap,
+    glowSpriteMap,
+    metalMap,
+    metalNormalMap,
+    metalRoughnessMap,
+    organicMap,
+    organicNormalMap,
+    organicRoughnessMap,
+    concreteNormalMap,
+    concreteRoughnessMap
+  } = textures;
+
   const ownedGeometries: THREE.BufferGeometry[] = [];
   const ownedMaterials: THREE.Material[] = [];
   const ownedRoots: THREE.Object3D[] = [];
+  const ownedLights: THREE.Light[] = [];
 
   function trackGeo<T extends THREE.BufferGeometry>(g: T): T {
     ownedGeometries.push(g);
@@ -136,7 +160,17 @@ export function createEntityModels(
     return obj;
   }
 
-  function makeContactShadow(width: number, length: number, opacity: number): THREE.Mesh {
+  function setMeshShadow<T extends THREE.Mesh>(mesh: T, cast = true, receive = true): T {
+    mesh.castShadow = cast;
+    mesh.receiveShadow = receive;
+    return mesh;
+  }
+
+  function makeContactShadow(
+    width: number,
+    length: number,
+    opacity: number
+  ): { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } {
     const geo = trackGeo(new THREE.PlaneGeometry(width, length));
     geo.rotateX(-Math.PI / 2);
     const mat = trackMat(
@@ -150,7 +184,9 @@ export function createEntityModels(
     );
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 1;
-    return addRoot(mesh);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    return { mesh: addRoot(mesh), mat };
   }
 
   function makeCrossGlow(size: number, color: string, opacity: number): THREE.Group {
@@ -158,12 +194,13 @@ export function createEntityModels(
     const mat = trackMat(
       new THREE.MeshBasicMaterial({
         map: glowSpriteMap,
-        color,
+        color: new THREE.Color(color).multiplyScalar(1.8),
         transparent: true,
         opacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        toneMapped: false
       })
     );
     const geo = trackGeo(new THREE.PlaneGeometry(size, size));
@@ -172,6 +209,9 @@ export function createEntityModels(
     p2.rotation.y = Math.PI * 0.5;
     const p3 = new THREE.Mesh(geo, mat);
     p3.rotation.x = Math.PI * 0.5;
+    p1.castShadow = false;
+    p2.castShadow = false;
+    p3.castShadow = false;
     g.add(p1, p2, p3);
     return g;
   }
@@ -186,22 +226,95 @@ export function createEntityModels(
   const rigSpokeGeo = trackGeo(new THREE.BoxGeometry(0.44, 0.055, 0.48));
   const rigCaliperGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.24, 0.18));
 
-  const sharedRubberMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0b0f17', roughness: 0.92, metalness: 0.08 }));
-  const sharedRimMat = trackMat(new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.28, metalness: 0.85 }));
-  const sharedDarkSteelMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.42, metalness: 0.72 }));
-  const sharedGunmetalMat = trackMat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.36, metalness: 0.78 }));
-  const sharedChromeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.18, metalness: 0.92 }));
-  const sharedGlassMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0c2233', emissive: '#082f49', emissiveIntensity: 0.45, roughness: 0.12, metalness: 0.9 }));
-  const sharedAmberBasicMat = trackMat(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
-  const sharedCyanBasicMat = trackMat(new THREE.MeshBasicMaterial({ color: '#22d3ee' }));
+  const sharedRubberMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#141923',
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
+      roughness: 0.88,
+      metalness: 0.05,
+      envMapIntensity: 0.85
+    })
+  );
+  const sharedRimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#cbd5e1',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
+      roughness: 0.22,
+      metalness: 0.92,
+      envMapIntensity: 1.45
+    })
+  );
+  const sharedDarkSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#243042',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
+      roughness: 0.42,
+      metalness: 0.78,
+      envMapIntensity: 1.25
+    })
+  );
+  const sharedGunmetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#3b4a5e',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
+      roughness: 0.34,
+      metalness: 0.80,
+      envMapIntensity: 1.35
+    })
+  );
+  const sharedChromeMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#e2e8f0',
+      normalMap: metalNormalMap,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughnessMap: metalRoughnessMap,
+      roughness: 0.08,
+      metalness: 0.98,
+      envMapIntensity: 1.9,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.05
+    })
+  );
+  const sharedGlassMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#0c2233',
+      emissive: '#082f49',
+      emissiveIntensity: 0.35,
+      roughness: 0.05,
+      metalness: 0.1,
+      ior: 1.52,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.8
+    })
+  );
+  const sharedAmberTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#f59e0b',
+      emissive: '#d97706',
+      emissiveIntensity: 1.45,
+      roughness: 0.24,
+      metalness: 0.35,
+      envMapIntensity: 1.2
+    })
+  );
 
   // =========================================================================
   // 1. FURY-RIG
   // =========================================================================
   const rigGroup = addRoot(new THREE.Group());
-  const rigShadow = makeContactShadow(3.6, 6.4, 0.72);
+  const rigShadowParts = makeContactShadow(3.6, 6.4, 0.72);
+  const rigShadow = rigShadowParts.mesh;
+  const rigShadowMat = rigShadowParts.mat;
 
-  // Extruded interceptor body
+  // Extruded interceptor body (automotive clearcoat metallic PBR)
   const rigHullGeo = trackGeo(
     new THREE.ExtrudeGeometry(createExtrudedHullProfile(), {
       depth: 1.98,
@@ -213,12 +326,30 @@ export function createEntityModels(
   );
   rigHullGeo.translate(0, 0, -0.99);
   rigHullGeo.rotateY(-Math.PI * 0.5);
-  const rigHullMat = trackMat(new THREE.MeshStandardMaterial({ color: '#293545', metalness: 0.62, roughness: 0.34 }));
-  const rigHull = new THREE.Mesh(rigHullGeo, rigHullMat);
+  const rigHullMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#344459',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
+      metalness: 0.78,
+      roughness: 0.28,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 1.55
+    })
+  );
+  const rigHull = setMeshShadow(new THREE.Mesh(rigHullGeo, rigHullMat));
   rigGroup.add(rigHull);
 
+  // Sculpted armored hood cowl plate
+  const hoodPlate = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.08, 1.32)), rigHullMat));
+  hoodPlate.position.set(0, 0.87, 1.46);
+  hoodPlate.rotation.x = 0.09;
+  rigGroup.add(hoodPlate);
+
   // Lower armored belly pan
-  const bellyPan = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.12, 0.18, 4.75)), sharedDarkSteelMat);
+  const bellyPan = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.12, 0.18, 4.75)), sharedDarkSteelMat));
   bellyPan.position.set(0, 0.20, 0.02);
   rigGroup.add(bellyPan);
 
@@ -232,14 +363,14 @@ export function createEntityModels(
   ];
   for (let i = 0; i < fenderCoords.length; i++) {
     const c = fenderCoords[i];
-    const fender = new THREE.Mesh(fenderGeo, rigHullMat);
+    const fender = setMeshShadow(new THREE.Mesh(fenderGeo, rigHullMat));
     fender.position.set(c[0], c[1], c[2]);
     rigGroup.add(fender);
   }
 
   // Wedge armored ramming prow + teeth
   const prowGeo = trackGeo(new THREE.BoxGeometry(2.58, 0.42, 0.62));
-  const prow = new THREE.Mesh(prowGeo, sharedChromeMat);
+  const prow = setMeshShadow(new THREE.Mesh(prowGeo, sharedChromeMat));
   prow.position.set(0, 0.36, 2.58);
   prow.rotation.x = 0.28;
   rigGroup.add(prow);
@@ -247,18 +378,18 @@ export function createEntityModels(
   const toothGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.42, 4));
   toothGeo.rotateX(Math.PI * 0.5);
   for (let i = 0; i < 5; i++) {
-    const tooth = new THREE.Mesh(toothGeo, sharedChromeMat);
+    const tooth = setMeshShadow(new THREE.Mesh(toothGeo, sharedChromeMat));
     tooth.position.set(-0.96 + i * 0.48, 0.32, 2.94);
     rigGroup.add(tooth);
   }
 
   // Armored windshield & louvered rear glass
-  const windshield = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.78, 0.42, 0.82)), sharedGlassMat);
+  const windshield = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.78, 0.42, 0.82)), sharedGlassMat), false, true);
   windshield.position.set(0, 1.07, 0.56);
   windshield.rotation.x = -0.62;
   rigGroup.add(windshield);
 
-  const rearGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.38, 1.05)), sharedGlassMat);
+  const rearGlass = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.38, 1.05)), sharedGlassMat), false, true);
   rearGlass.position.set(0, 1.08, -1.32);
   rearGlass.rotation.x = 0.38;
   rigGroup.add(rearGlass);
@@ -266,10 +397,10 @@ export function createEntityModels(
   // Louver bars across windshield & rear window
   const louverGeo = trackGeo(new THREE.BoxGeometry(1.86, 0.045, 0.06));
   for (let i = 0; i < 3; i++) {
-    const lFront = new THREE.Mesh(louverGeo, sharedDarkSteelMat);
+    const lFront = setMeshShadow(new THREE.Mesh(louverGeo, sharedDarkSteelMat));
     lFront.position.set(0, 0.98 + i * 0.12, 0.72 - i * 0.16);
     rigGroup.add(lFront);
-    const lRear = new THREE.Mesh(louverGeo, sharedDarkSteelMat);
+    const lRear = setMeshShadow(new THREE.Mesh(louverGeo, sharedDarkSteelMat));
     lRear.position.set(0, 1.18 - i * 0.10, -1.04 - i * 0.26);
     rigGroup.add(lRear);
   }
@@ -280,64 +411,65 @@ export function createEntityModels(
   const exhaustGeo = trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 1.55, 8));
   exhaustGeo.rotateX(Math.PI * 0.5);
   for (let s = -1; s <= 1; s += 2) {
-    const rail = new THREE.Mesh(railGeo, sharedAmberBasicMat);
+    const rail = setMeshShadow(new THREE.Mesh(railGeo, sharedAmberTrimMat));
     rail.position.set(s * 1.12, 0.74, 0.04);
     rigGroup.add(rail);
 
-    const skirt = new THREE.Mesh(skirtGeo, sharedDarkSteelMat);
+    const skirt = setMeshShadow(new THREE.Mesh(skirtGeo, sharedDarkSteelMat));
     skirt.position.set(s * 1.18, 0.28, 0.02);
     rigGroup.add(skirt);
 
-    const pipe = new THREE.Mesh(exhaustGeo, sharedChromeMat);
+    const pipe = setMeshShadow(new THREE.Mesh(exhaustGeo, sharedChromeMat));
     pipe.position.set(s * 1.24, 0.34, -0.15);
     rigGroup.add(pipe);
   }
 
   // Rear diffuser + dual-pylon spoiler
-  const diffuser = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.14, 0.34, 0.28)), sharedDarkSteelMat);
+  const diffuser = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.14, 0.34, 0.28)), sharedDarkSteelMat));
   diffuser.position.set(0, 0.26, -2.42);
   rigGroup.add(diffuser);
   for (let i = -2; i <= 2; i++) {
-    const fin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.28, 0.42)), sharedGunmetalMat);
+    const fin = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.28, 0.42)), sharedGunmetalMat));
     fin.position.set(i * 0.42, 0.24, -2.48);
     rigGroup.add(fin);
   }
-  const spoilerBlade = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.38, 0.09, 0.52)), sharedGunmetalMat);
+  const spoilerBlade = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.38, 0.09, 0.52)), rigHullMat));
   spoilerBlade.position.set(0, 1.24, -2.30);
   spoilerBlade.rotation.x = 0.16;
   rigGroup.add(spoilerBlade);
-  const spoilerEdge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.40, 0.04, 0.06)), sharedAmberBasicMat);
+  const spoilerEdge = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.40, 0.04, 0.06)), sharedAmberTrimMat));
   spoilerEdge.position.set(0, 1.28, -2.54);
   rigGroup.add(spoilerEdge);
   for (let s = -1; s <= 1; s += 2) {
-    const pylon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.10, 0.38, 0.30)), sharedDarkSteelMat);
+    const pylon = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.10, 0.38, 0.30)), sharedDarkSteelMat));
     pylon.position.set(s * 0.86, 1.04, -2.26);
     rigGroup.add(pylon);
   }
 
-  // Twin bright brake light bar
+  // Twin bright HDR brake light bar
   const brakeBarMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#ef4444',
       emissive: '#7f1d1d',
       emissiveIntensity: 0.7,
-      roughness: 0.25,
+      roughness: 0.22,
       metalness: 0.2
     })
   );
-  const brakeLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.14, 0.10)), brakeBarMat);
+  const brakeLeft = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.14, 0.10)), brakeBarMat), false, true);
   brakeLeft.position.set(-0.62, 0.74, -2.42);
-  const brakeRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.14, 0.10)), brakeBarMat);
+  const brakeRight = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, 0.14, 0.10)), brakeBarMat), false, true);
   brakeRight.position.set(0.62, 0.74, -2.42);
   const brakeGlowMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: glowSpriteMap,
-      color: '#ff2b2b',
+      color: new THREE.Color('#ff2b2b').multiplyScalar(1.5),
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.26,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      toneMapped: false
     })
   );
   const brakeGlowGeo = trackGeo(new THREE.PlaneGeometry(1.4, 0.65));
@@ -347,13 +479,21 @@ export function createEntityModels(
   brakeHaloR.position.set(0.62, 0.74, -2.52);
   rigGroup.add(brakeLeft, brakeRight, brakeHaloL, brakeHaloR);
 
-  // Twin headlights, cones & road light pool
-  const headlightLensMat = trackMat(new THREE.MeshBasicMaterial({ color: '#fef9c3' }));
+  // Twin headlights, cones, road light pool & local real-time PointLights
+  const headlightLensMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#fef9c3',
+      emissive: '#fef08a',
+      emissiveIntensity: 2.8,
+      roughness: 0.1,
+      metalness: 0.1
+    })
+  );
   const headlightConeMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: '#fef08a',
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.14,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide
@@ -377,7 +517,7 @@ export function createEntityModels(
       map: glowSpriteMap,
       color: '#fef08a',
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.18,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     })
@@ -385,17 +525,38 @@ export function createEntityModels(
   const rigLightPool = addRoot(new THREE.Mesh(roadPoolGeo, roadPoolMat));
   rigLightPool.renderOrder = 2;
 
+  const headlampPointLight = new THREE.PointLight('#fef08a', 26, 22, 2);
+  headlampPointLight.position.set(0, 1.35, 6.2);
+  headlampPointLight.castShadow = false;
+  rigGroup.add(headlampPointLight);
+  ownedLights.push(headlampPointLight);
+
+  const nitroGlowLight = new THREE.PointLight('#22d3ee', 0, 22, 2);
+  nitroGlowLight.position.set(0, 0.85, -3.2);
+  nitroGlowLight.castShadow = false;
+  nitroGlowLight.visible = false;
+  rigGroup.add(nitroGlowLight);
+  ownedLights.push(nitroGlowLight);
+
   // Exposed V8 supercharger blower + spinning belt/pulley
   const blowerGroup = new THREE.Group();
   blowerGroup.position.set(0, 0.90, 1.38);
-  const blowerBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.34, 0.98)), sharedChromeMat);
-  const blowerScoop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.22, 0.88)), sharedGunmetalMat);
+  const blowerBase = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.84, 0.34, 0.98)), sharedChromeMat));
+  const blowerScoop = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.22, 0.88)), sharedChromeMat));
   blowerScoop.position.set(0, 0.26, 0.08);
   blowerGroup.add(blowerBase, blowerScoop);
 
-  const valveMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+  const valveMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#ef4444',
+      emissive: '#dc2626',
+      emissiveIntensity: 1.5,
+      roughness: 0.25,
+      metalness: 0.4
+    })
+  );
   for (let i = -1; i <= 1; i++) {
-    const valve = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 0.08, 10)), valveMat);
+    const valve = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.085, 0.085, 0.08, 10)), valveMat));
     valve.rotation.x = Math.PI * 0.5;
     valve.position.set(i * 0.21, 0.26, 0.54);
     blowerGroup.add(valve);
@@ -405,38 +566,46 @@ export function createEntityModels(
   pulleyGeo.rotateX(Math.PI * 0.5);
   const blowerTopPulley = new THREE.Group();
   blowerTopPulley.position.set(0, 0.12, 0.54);
-  const pulleyWheel = new THREE.Mesh(pulleyGeo, sharedAmberBasicMat);
-  const pulleyBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.055, 0.13)), sharedDarkSteelMat);
+  const pulleyWheel = setMeshShadow(new THREE.Mesh(pulleyGeo, sharedAmberTrimMat));
+  const pulleyBar = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.055, 0.13)), sharedDarkSteelMat));
   blowerTopPulley.add(pulleyWheel, pulleyBar);
   blowerGroup.add(blowerTopPulley);
 
   const blowerLowerPulley = new THREE.Group();
   blowerLowerPulley.position.set(0, -0.14, 0.54);
-  const lowWheel = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.10, 8)).rotateX(Math.PI * 0.5), sharedChromeMat);
-  const lowBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.21, 0.045, 0.13)), sharedDarkSteelMat);
+  const lowWheel = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.12, 0.12, 0.10, 8)).rotateX(Math.PI * 0.5), sharedChromeMat));
+  const lowBar = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.21, 0.045, 0.13)), sharedDarkSteelMat));
   blowerLowerPulley.add(lowWheel, lowBar);
   blowerGroup.add(blowerLowerPulley);
 
-  const beltMat = trackMat(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.9 }));
+  const beltMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#111827',
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
+      roughness: 0.9,
+      metalness: 0.05
+    })
+  );
   for (let s = -1; s <= 1; s += 2) {
-    const beltSide = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.30, 0.09)), beltMat);
+    const beltSide = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.30, 0.09)), beltMat));
     beltSide.position.set(s * 0.14, -0.01, 0.54);
     blowerGroup.add(beltSide);
   }
   rigGroup.add(blowerGroup);
 
-  // 4 Articulated Wheels with spokes & calipers
+  // 4 Articulated Wheels with brushed alloy spokes & HDR calipers
   const rigWheels: WheelRigParts[] = [];
   for (let i = 0; i < 4; i++) {
     const pivot = new THREE.Group();
     const spinGroup = new THREE.Group();
 
-    const tire = new THREE.Mesh(rigTireGeo, sharedRubberMat);
-    const rim = new THREE.Mesh(rigRimGeo, sharedGunmetalMat);
-    const hub = new THREE.Mesh(rigHubGeo, sharedChromeMat);
+    const tire = setMeshShadow(new THREE.Mesh(rigTireGeo, sharedRubberMat));
+    const rim = setMeshShadow(new THREE.Mesh(rigRimGeo, sharedGunmetalMat));
+    const hub = setMeshShadow(new THREE.Mesh(rigHubGeo, sharedChromeMat));
     spinGroup.add(tire, rim, hub);
     for (let k = 0; k < 3; k++) {
-      const sp = new THREE.Mesh(rigSpokeGeo, sharedRimMat);
+      const sp = setMeshShadow(new THREE.Mesh(rigSpokeGeo, sharedRimMat));
       sp.rotation.x = (k * Math.PI) / 3;
       spinGroup.add(sp);
     }
@@ -446,11 +615,12 @@ export function createEntityModels(
         color: '#f59e0b',
         emissive: '#b45309',
         emissiveIntensity: 0.85,
-        roughness: 0.3,
-        metalness: 0.6
+        roughness: 0.28,
+        metalness: 0.65,
+        envMapIntensity: 1.3
       })
     );
-    const caliper = new THREE.Mesh(rigCaliperGeo, caliperMat);
+    const caliper = setMeshShadow(new THREE.Mesh(rigCaliperGeo, caliperMat));
     const sideSign = i % 2 === 0 ? -1 : 1;
     caliper.position.set(sideSign * 0.18, 0.12, -0.22);
 
@@ -462,18 +632,18 @@ export function createEntityModels(
   // Swiveling Roof Harpoon Winch Turret
   const turretBasePivot = new THREE.Group();
   turretBasePivot.position.set(0, 1.40, -0.45);
-  const turretRing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.48, 0.16, 12)), sharedDarkSteelMat);
+  const turretRing = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.42, 0.48, 0.16, 12)), sharedDarkSteelMat));
   const turretGunPivot = new THREE.Group();
   turretGunPivot.position.set(0, 0.20, 0);
 
-  const turretHousing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.30, 0.68)), sharedGunmetalMat);
-  const winchDrum = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.62, 10)).rotateZ(Math.PI * 0.5), sharedAmberBasicMat);
+  const turretHousing = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.30, 0.68)), sharedGunmetalMat));
+  const winchDrum = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.62, 10)).rotateZ(Math.PI * 0.5), sharedAmberTrimMat));
   winchDrum.position.set(0, 0.02, -0.14);
-  const railBarrelL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.10, 1.45)), sharedChromeMat);
+  const railBarrelL = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.10, 1.45)), sharedChromeMat));
   railBarrelL.position.set(-0.14, 0.04, 0.66);
-  const railBarrelR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.10, 1.45)), sharedChromeMat);
+  const railBarrelR = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.10, 1.45)), sharedChromeMat));
   railBarrelR.position.set(0.14, 0.04, 0.66);
-  const loadedSpear = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.62, 6)).rotateX(Math.PI * 0.5), sharedAmberBasicMat);
+  const loadedSpear = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.62, 6)).rotateX(Math.PI * 0.5), sharedAmberTrimMat));
   loadedSpear.position.set(0, 0.04, 1.48);
 
   const turretMuzzleAnchor = new THREE.Object3D();
@@ -487,23 +657,25 @@ export function createEntityModels(
   turretBasePivot.add(turretRing, turretGunPivot);
   rigGroup.add(turretBasePivot);
 
-  // Nitro-Ichor Exhaust Cones
+  // Nitro-Ichor Exhaust Cones (HDR linear emissive)
   const nitroOuterMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: new THREE.Color('#22d3ee').multiplyScalar(2.2),
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const nitroInnerMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#e0f2fe',
+      color: new THREE.Color('#e0f2fe').multiplyScalar(2.8),
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const nitroOuterGeo = trackGeo(new THREE.ConeGeometry(0.30, 2.2, 10));
@@ -526,22 +698,53 @@ export function createEntityModels(
   // Kraken-Hound Apex Trophy Mount on front wedge prow
   const trophyGroup = new THREE.Group();
   trophyGroup.position.set(0, 0.80, 2.66);
-  const boneMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35, metalness: 0.25 }));
-  const trophyGlowMat = trackMat(new THREE.MeshBasicMaterial({ color: '#38f9ff' }));
-  const trophyCranium = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.46, 0)), boneMat);
+  const boneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#e2e8f0',
+      map: organicMap,
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
+      roughness: 0.42,
+      metalness: 0.15,
+      envMapIntensity: 1.1
+    })
+  );
+  const trophyGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#38f9ff',
+      emissive: '#22d3ee',
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+      metalness: 0.1
+    })
+  );
+  const trophyFangMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#e2e8f0',
+      map: organicMap,
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
+      emissive: '#0891b2',
+      emissiveIntensity: 0.55,
+      roughness: 0.34,
+      metalness: 0.15,
+      envMapIntensity: 1.1
+    })
+  );
+  const trophyCranium = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.46, 0)), boneMat));
   trophyCranium.scale.set(1.0, 0.78, 1.38);
-  const trophyJaw = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.20, 0.62)), boneMat);
+  const trophyJaw = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.20, 0.62)), boneMat));
   trophyJaw.position.set(0, -0.18, 0.48);
   const hornGeo = trackGeo(new THREE.ConeGeometry(0.11, 0.92, 6));
   for (let s = -1; s <= 1; s += 2) {
-    const horn = new THREE.Mesh(hornGeo, boneMat);
+    const horn = setMeshShadow(new THREE.Mesh(hornGeo, boneMat));
     horn.position.set(s * 0.42, 0.38, -0.22);
     horn.rotation.set(-0.85, 0, -s * 0.52);
     trophyGroup.add(horn);
-    const eye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.085, 8, 8)), trophyGlowMat);
+    const eye = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.085, 8, 8)), trophyGlowMat));
     eye.position.set(s * 0.22, 0.10, 0.38);
     trophyGroup.add(eye);
-    const fang = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.045, 0.28, 5)), boneMat);
+    const fang = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.045, 0.28, 5)), trophyFangMat));
     fang.rotation.x = Math.PI;
     fang.position.set(s * 0.14, -0.32, 0.68);
     trophyGroup.add(fang);
@@ -572,27 +775,34 @@ export function createEntityModels(
     const plates: THREE.Mesh[] = [];
     const plateMats: THREE.MeshStandardMaterial[] = [];
     let vatCoreMat: THREE.MeshStandardMaterial | null = null;
-    let deckRailMat: THREE.MeshBasicMaterial | null = null;
-    let flasherLeftMat: THREE.MeshBasicMaterial | null = null;
-    let flasherRightMat: THREE.MeshBasicMaterial | null = null;
+    let deckRailMat: THREE.MeshStandardMaterial | null = null;
+    let flasherLeftMat: THREE.MeshStandardMaterial | null = null;
+    let flasherRightMat: THREE.MeshStandardMaterial | null = null;
     let flasherGlowLeft: THREE.Mesh | null = null;
     let flasherGlowRight: THREE.Mesh | null = null;
     let shadow: THREE.Mesh;
+    let shadowMat: THREE.MeshBasicMaterial;
+    let shadowBaseOpacity = 0.66;
     let wheelRadius = 0.40;
 
     if (v.role === 'ICHOR_TANKER') {
       wheelRadius = 0.68;
-      shadow = makeContactShadow(v.deckHalfWidthM * 2.55, v.deckHalfLengthM * 2.25, 0.78);
+      shadowBaseOpacity = 0.78;
+      const sh = makeContactShadow(v.deckHalfWidthM * 2.55, v.deckHalfLengthM * 2.25, shadowBaseOpacity);
+      shadow = sh.mesh;
+      shadowMat = sh.mat;
 
       // Lower chassis spine frame
-      const chassis = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(v.deckHalfWidthM * 1.68, 0.85, v.deckHalfLengthM * 1.94)),
-        sharedDarkSteelMat
+      const chassis = setMeshShadow(
+        new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(v.deckHalfWidthM * 1.68, 0.85, v.deckHalfLengthM * 1.94)),
+          sharedDarkSteelMat
+        )
       );
       chassis.position.set(0, 1.05, 0);
       g.add(chassis);
 
-      // Tractor cab extruded silhouette
+      // Tractor cab extruded silhouette (heavy coated armor steel)
       const cabGeo = trackGeo(
         new THREE.ExtrudeGeometry(createTankerCabProfile(), {
           depth: 5.5,
@@ -604,26 +814,50 @@ export function createEntityModels(
       );
       cabGeo.translate(0, 0, -2.75);
       cabGeo.rotateY(-Math.PI * 0.5);
-      const cabMesh = new THREE.Mesh(cabGeo, sharedGunmetalMat);
+      const cabMat = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: '#3b4a5e',
+          map: metalMap,
+          normalMap: metalNormalMap,
+          roughnessMap: metalRoughnessMap,
+          metalness: 0.76,
+          roughness: 0.30,
+          clearcoat: 0.65,
+          clearcoatRoughness: 0.18,
+          envMapIntensity: 1.45
+        })
+      );
+      const cabMesh = setMeshShadow(new THREE.Mesh(cabGeo, cabMat));
       cabMesh.position.set(0, 0.3, v.deckHalfLengthM - 2.3);
       g.add(cabMesh);
 
       // Cab armored windshield visor & slats
-      const cabGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.9, 0.68, 0.25)), sharedGlassMat);
+      const cabGlass = setMeshShadow(
+        new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.9, 0.68, 0.25)), sharedGlassMat),
+        false,
+        true
+      );
       cabGlass.position.set(0, 2.58, v.deckHalfLengthM - 1.15);
       cabGlass.rotation.x = -0.35;
       g.add(cabGlass);
-      const cabVisor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.8, 0.32, 0.85)), sharedDarkSteelMat);
+      const cabVisor = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(5.8, 0.32, 0.85)), sharedDarkSteelMat));
       cabVisor.position.set(0, 3.08, v.deckHalfLengthM - 1.1);
       g.add(cabVisor);
 
       // Heavy cowcatcher wedge bumper
-      const bumper = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.3, 1.05, 0.75)), sharedChromeMat);
+      const bumper = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.3, 1.05, 0.75)), sharedChromeMat));
       bumper.position.set(0, 0.92, v.deckHalfLengthM + 0.15);
       g.add(bumper);
 
-      // Headlights
-      const hlMat = trackMat(new THREE.MeshBasicMaterial({ color: '#fef9c3' }));
+      // Headlights (HDR emissive)
+      const hlMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#fef9c3',
+          emissive: '#fef08a',
+          emissiveIntensity: 2.6,
+          roughness: 0.12
+        })
+      );
       for (let s = -1; s <= 1; s += 2) {
         const hl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.36, 0.12)), hlMat);
         hl.position.set(s * 2.1, 1.55, v.deckHalfLengthM + 0.26);
@@ -634,56 +868,79 @@ export function createEntityModels(
       const stackGeo = trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 3.9, 10));
       const collarGeo = trackGeo(new THREE.CylinderGeometry(0.30, 0.30, 0.24, 10));
       for (let s = -1; s <= 1; s += 2) {
-        const stack = new THREE.Mesh(stackGeo, sharedChromeMat);
+        const stack = setMeshShadow(new THREE.Mesh(stackGeo, sharedChromeMat));
         stack.position.set(s * 2.98, 2.95, v.deckHalfLengthM - 4.4);
-        const collar = new THREE.Mesh(collarGeo, sharedAmberBasicMat);
+        const collar = setMeshShadow(new THREE.Mesh(collarGeo, sharedAmberTrimMat));
         collar.position.set(s * 2.98, 4.45, v.deckHalfLengthM - 4.4);
         g.add(stack, collar);
       }
 
-      // Pressurized Cyan Ichor Glass Vat + steel cage ribs
+      // Dual-Layer Physical Ichor Vat: inner HDR cyan core + outer specular glass shell
       vatCoreMat = trackMat(
         new THREE.MeshStandardMaterial({
           color: '#06b6d4',
-          emissive: '#0891b2',
-          emissiveIntensity: 1.25,
-          roughness: 0.18,
-          metalness: 0.2
+          emissive: '#22d3ee',
+          emissiveIntensity: 2.5,
+          normalMap: organicNormalMap,
+          roughness: 0.20,
+          metalness: 0.15,
+          envMapIntensity: 1.2
         })
       );
       const vatGeo = trackGeo(new THREE.CylinderGeometry(1.58, 1.58, 9.6, 16));
       vatGeo.rotateX(Math.PI * 0.5);
-      const vatCore = new THREE.Mesh(vatGeo, vatCoreMat);
+      const vatCore = setMeshShadow(new THREE.Mesh(vatGeo, vatCoreMat));
       vatCore.position.set(0, 2.12, -1.55);
       g.add(vatCore);
 
       const glassSleeveMat = trackMat(
-        new THREE.MeshBasicMaterial({
-          color: '#a5f3fc',
+        new THREE.MeshPhysicalMaterial({
+          color: '#cffafe',
+          roughness: 0.06,
+          metalness: 0.05,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          ior: 1.5,
           transparent: true,
-          opacity: 0.22,
+          opacity: 0.36,
+          envMapIntensity: 1.9,
           depthWrite: false
         })
       );
-      const vatSleeve = new THREE.Mesh(
-        trackGeo(new THREE.CylinderGeometry(1.78, 1.78, 9.8, 16)).rotateX(Math.PI * 0.5),
-        glassSleeveMat
+      const vatSleeve = setMeshShadow(
+        new THREE.Mesh(
+          trackGeo(new THREE.CylinderGeometry(1.78, 1.78, 9.8, 18)).rotateX(Math.PI * 0.5),
+          glassSleeveMat
+        ),
+        false,
+        true
       );
       vatSleeve.position.set(0, 2.12, -1.55);
       g.add(vatSleeve);
 
       const ribGeo = trackGeo(new THREE.TorusGeometry(1.92, 0.16, 8, 16));
       for (let r = 0; r < 6; r++) {
-        const rib = new THREE.Mesh(ribGeo, sharedDarkSteelMat);
+        const rib = setMeshShadow(new THREE.Mesh(ribGeo, sharedDarkSteelMat));
         rib.position.set(0, 2.12, -5.85 + r * 1.72);
         g.add(rib);
       }
 
-      // High-contrast illuminated combat deck flush at deckHeightM
-      const deckMat = trackMat(new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.58, metalness: 0.45 }));
-      const deckMesh = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(v.deckHalfWidthM * 2.02, 0.28, v.deckHalfLengthM * 2.0)),
-        deckMat
+      // High-contrast armored combat deck flush at deckHeightM (concrete/ballistic grip)
+      const deckMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#475569',
+          normalMap: concreteNormalMap,
+          roughnessMap: concreteRoughnessMap,
+          roughness: 0.64,
+          metalness: 0.35,
+          envMapIntensity: 1.15
+        })
+      );
+      const deckMesh = setMeshShadow(
+        new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(v.deckHalfWidthM * 2.02, 0.28, v.deckHalfLengthM * 2.0)),
+          deckMat
+        )
       );
       deckMesh.position.set(0, v.deckHeightM - 0.14, 0);
       g.add(deckMesh);
@@ -691,30 +948,41 @@ export function createEntityModels(
       // Center combat runway highlight plates
       const stripGeo = trackGeo(new THREE.BoxGeometry(v.deckHalfWidthM * 1.62, 0.04, 1.4));
       for (let k = -3; k <= 3; k++) {
-        const strip = new THREE.Mesh(stripGeo, k % 2 === 0 ? sharedDarkSteelMat : sharedGunmetalMat);
+        const strip = setMeshShadow(
+          new THREE.Mesh(stripGeo, k % 2 === 0 ? sharedDarkSteelMat : sharedGunmetalMat)
+        );
         strip.position.set(0, v.deckHeightM + 0.01, k * 2.3);
         g.add(strip);
       }
 
-      // Glowing cyan perimeter rails & stanchions
-      deckRailMat = trackMat(new THREE.MeshBasicMaterial({ color: '#22d3ee' }));
+      // Glowing HDR cyan perimeter rails & stanchions
+      deckRailMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#22d3ee',
+          emissive: '#06b6d4',
+          emissiveIntensity: 1.85,
+          roughness: 0.22,
+          metalness: 0.3,
+          envMapIntensity: 1.3
+        })
+      );
       const railBarGeo = trackGeo(new THREE.BoxGeometry(0.18, 0.22, v.deckHalfLengthM * 2.02));
       const postGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.44, 0.16));
       for (let s = -1; s <= 1; s += 2) {
-        const rail = new THREE.Mesh(railBarGeo, deckRailMat);
+        const rail = setMeshShadow(new THREE.Mesh(railBarGeo, deckRailMat));
         rail.position.set(s * v.deckHalfWidthM, v.deckHeightM + 0.24, 0);
         g.add(rail);
         for (let p = -4; p <= 4; p++) {
-          const post = new THREE.Mesh(postGeo, sharedDarkSteelMat);
+          const post = setMeshShadow(new THREE.Mesh(postGeo, sharedDarkSteelMat));
           post.position.set(s * v.deckHalfWidthM, v.deckHeightM + 0.18, p * 2.15);
           g.add(post);
         }
       }
       const endRailGeo = trackGeo(new THREE.BoxGeometry(v.deckHalfWidthM * 2.02, 0.20, 0.18));
-      const rearRail = new THREE.Mesh(endRailGeo, deckRailMat);
+      const rearRail = setMeshShadow(new THREE.Mesh(endRailGeo, deckRailMat));
       rearRail.position.set(0, v.deckHeightM + 0.24, -v.deckHalfLengthM);
       g.add(rearRail);
-      const frontRail = new THREE.Mesh(endRailGeo, sharedAmberBasicMat);
+      const frontRail = setMeshShadow(new THREE.Mesh(endRailGeo, sharedAmberTrimMat));
       frontRail.position.set(0, v.deckHeightM + 0.24, v.deckHalfLengthM);
       g.add(frontRail);
 
@@ -724,10 +992,10 @@ export function createEntityModels(
         for (let s = -1; s <= 1; s += 2) {
           const wg = new THREE.Group();
           wg.position.set(s * 2.86, wheelRadius, wheelZList[wi]);
-          const tire = new THREE.Mesh(tankerTireGeo, sharedRubberMat);
-          const rim = new THREE.Mesh(tankerRimGeo, sharedGunmetalMat);
-          const barA = new THREE.Mesh(tankerHubBarGeo, sharedChromeMat);
-          const barB = new THREE.Mesh(tankerHubBarGeo, sharedChromeMat);
+          const tire = setMeshShadow(new THREE.Mesh(tankerTireGeo, sharedRubberMat));
+          const rim = setMeshShadow(new THREE.Mesh(tankerRimGeo, sharedGunmetalMat));
+          const barA = setMeshShadow(new THREE.Mesh(tankerHubBarGeo, sharedChromeMat));
+          const barB = setMeshShadow(new THREE.Mesh(tankerHubBarGeo, sharedChromeMat));
           barB.rotation.x = Math.PI * 0.5;
           wg.add(tire, rim, barA, barB);
           g.add(wg);
@@ -742,61 +1010,103 @@ export function createEntityModels(
         const pH = 1.92;
         const pL = isSide ? 3.65 : 0.48;
         const pMat = trackMat(
-          new THREE.MeshStandardMaterial({
+          new THREE.MeshPhysicalMaterial({
             color: '#f59e0b',
             emissive: '#78350f',
             emissiveIntensity: 0.65,
-            metalness: 0.72,
-            roughness: 0.30
+            map: metalMap,
+            normalMap: metalNormalMap,
+            roughnessMap: metalRoughnessMap,
+            metalness: 0.78,
+            roughness: 0.28,
+            clearcoat: 0.65,
+            clearcoatRoughness: 0.16,
+            envMapIntensity: 1.45
           })
         );
-        const pm = addRoot(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(pW, pH, pL)), pMat));
-        const trimBand = new THREE.Mesh(
-          trackGeo(new THREE.BoxGeometry(isSide ? pW + 0.08 : pW * 0.92, 0.22, isSide ? pL * 0.92 : pL + 0.08)),
-          sharedDarkSteelMat
+        const pm = setMeshShadow(addRoot(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(pW, pH, pL)), pMat)));
+        const trimBand = setMeshShadow(
+          new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(isSide ? pW + 0.08 : pW * 0.92, 0.22, isSide ? pL * 0.92 : pL + 0.08)),
+            sharedDarkSteelMat
+          )
         );
         pm.add(trimBand);
         plates.push(pm);
         plateMats.push(pMat);
       }
     } else {
-      // CARTEL_ESCORT or HEAT_INTERCEPTOR
+      // CARTEL_ESCORT or HEAT_INTERCEPTOR (automotive clearcoat PBR)
       const isHeat = v.role === 'HEAT_INTERCEPTOR';
-      shadow = makeContactShadow(3.1, 5.7, 0.66);
+      shadowBaseOpacity = 0.66;
+      const sh = makeContactShadow(3.1, 5.7, shadowBaseOpacity);
+      shadow = sh.mesh;
+      shadowMat = sh.mat;
 
       const primaryMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: isHeat ? '#111827' : '#7f1d1d',
-          metalness: 0.68,
-          roughness: 0.30
+        new THREE.MeshPhysicalMaterial({
+          color: isHeat ? '#1e293b' : '#991b1b',
+          map: metalMap,
+          normalMap: metalNormalMap,
+          roughnessMap: metalRoughnessMap,
+          metalness: 0.78,
+          roughness: 0.26,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.10,
+          envMapIntensity: 1.55
         })
       );
       const accentMat = trackMat(
-        new THREE.MeshStandardMaterial({
-          color: isHeat ? '#dc2626' : '#334155',
-          metalness: 0.55,
-          roughness: 0.36
+        new THREE.MeshPhysicalMaterial({
+          color: isHeat ? '#dc2626' : '#3b4a5e',
+          map: metalMap,
+          normalMap: metalNormalMap,
+          roughnessMap: metalRoughnessMap,
+          metalness: 0.68,
+          roughness: 0.30,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.14,
+          envMapIntensity: 1.45
         })
       );
 
-      const lowerBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.28, 0.72, 4.78)), primaryMat);
+      const lowerBody = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.28, 0.72, 4.78)), primaryMat));
       lowerBody.position.set(0, 0.58, 0);
-      const upperDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.88, 0.50, 2.35)), accentMat);
+      const upperDeck = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.88, 0.50, 2.35)), accentMat));
       upperDeck.position.set(0, 1.12, -0.35);
-      const noseSlope = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.14, 0.30, 1.48)), accentMat);
+      const noseSlope = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.14, 0.30, 1.48)), accentMat));
       noseSlope.position.set(0, 0.88, 1.38);
       noseSlope.rotation.x = 0.16;
-      const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.36, 0.68)), sharedGlassMat);
+      const canopy = setMeshShadow(
+        new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.74, 0.36, 0.68)), sharedGlassMat),
+        false,
+        true
+      );
       canopy.position.set(0, 1.12, 0.72);
       canopy.rotation.x = -0.55;
-      const bumper = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.42, 0.36, 0.34)), sharedDarkSteelMat);
+      const bumper = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.42, 0.36, 0.34)), sharedDarkSteelMat));
       bumper.position.set(0, 0.44, 2.48);
-      const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.30, 0.10, 0.42)), primaryMat);
+      const wing = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.30, 0.10, 0.42)), primaryMat));
       wing.position.set(0, 1.18, -2.26);
-      const tailMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
-      const tailBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.96, 0.14, 0.08)), tailMat);
+      const tailMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#ef4444',
+          emissive: '#dc2626',
+          emissiveIntensity: 2.2,
+          roughness: 0.2,
+          metalness: 0.1
+        })
+      );
+      const tailBar = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.96, 0.14, 0.08)), tailMat), false, true);
       tailBar.position.set(0, 0.72, -2.42);
-      const hlMat = trackMat(new THREE.MeshBasicMaterial({ color: isHeat ? '#e0f2fe' : '#fef08a' }));
+      const hlMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: isHeat ? '#e0f2fe' : '#fef08a',
+          emissive: isHeat ? '#bae6fd' : '#fef08a',
+          emissiveIntensity: 2.6,
+          roughness: 0.12
+        })
+      );
       const hlL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.14, 0.08)), hlMat);
       hlL.position.set(-0.74, 0.64, 2.42);
       const hlR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.14, 0.08)), hlMat);
@@ -804,9 +1114,25 @@ export function createEntityModels(
       g.add(lowerBody, upperDeck, noseSlope, canopy, bumper, wing, tailBar, hlL, hlR);
 
       if (isHeat) {
-        flasherLeftMat = trackMat(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
-        flasherRightMat = trackMat(new THREE.MeshBasicMaterial({ color: '#22d3ee' }));
-        const barBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.52, 0.14, 0.34)), sharedDarkSteelMat);
+        flasherLeftMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#ef4444',
+            emissive: '#ff2222',
+            emissiveIntensity: 3.6,
+            roughness: 0.15,
+            metalness: 0.1
+          })
+        );
+        flasherRightMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#22d3ee',
+            emissive: '#22f3ff',
+            emissiveIntensity: 3.6,
+            roughness: 0.15,
+            metalness: 0.1
+          })
+        );
+        const barBase = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.52, 0.14, 0.34)), sharedDarkSteelMat));
         barBase.position.set(0, 1.44, 0.05);
         const fL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.18, 0.36)), flasherLeftMat);
         fL.position.set(-0.42, 1.50, 0.05);
@@ -818,12 +1144,13 @@ export function createEntityModels(
           trackMat(
             new THREE.MeshBasicMaterial({
               map: glowSpriteMap,
-              color: '#ef4444',
+              color: new THREE.Color('#ef4444').multiplyScalar(1.8),
               transparent: true,
-              opacity: 0.7,
+              opacity: 0.62,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
-              side: THREE.DoubleSide
+              side: THREE.DoubleSide,
+              toneMapped: false
             })
           )
         );
@@ -833,27 +1160,36 @@ export function createEntityModels(
           trackMat(
             new THREE.MeshBasicMaterial({
               map: glowSpriteMap,
-              color: '#22d3ee',
+              color: new THREE.Color('#22d3ee').multiplyScalar(1.8),
               transparent: true,
-              opacity: 0.7,
+              opacity: 0.62,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
-              side: THREE.DoubleSide
+              side: THREE.DoubleSide,
+              toneMapped: false
             })
           )
         );
         flasherGlowRight.position.set(0.42, 1.66, 0.05);
         g.add(barBase, fL, fR, flasherGlowLeft, flasherGlowRight);
       } else {
-        // Cartel roof gun bar + amber beacon
-        const gunMount = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.22, 0.22, 0.44)), sharedDarkSteelMat);
+        // Cartel roof gun bar + amber HDR beacon
+        const gunMount = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.22, 0.22, 0.44)), sharedDarkSteelMat));
         gunMount.position.set(0, 1.48, -0.25);
         const barrelGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.25, 6)).rotateX(Math.PI * 0.5);
-        const bL = new THREE.Mesh(barrelGeo, sharedChromeMat);
+        const bL = setMeshShadow(new THREE.Mesh(barrelGeo, sharedChromeMat));
         bL.position.set(-0.26, 1.56, 0.32);
-        const bR = new THREE.Mesh(barrelGeo, sharedChromeMat);
+        const bR = setMeshShadow(new THREE.Mesh(barrelGeo, sharedChromeMat));
         bR.position.set(0.26, 1.56, 0.32);
-        flasherLeftMat = trackMat(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
+        flasherLeftMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: '#f59e0b',
+            emissive: '#fbbf24',
+            emissiveIntensity: 3.6,
+            roughness: 0.15,
+            metalness: 0.1
+          })
+        );
         const amberBeacon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.16, 0.28)), flasherLeftMat);
         amberBeacon.position.set(0, 1.64, -0.25);
         g.add(gunMount, bL, bR, amberBeacon);
@@ -869,8 +1205,8 @@ export function createEntityModels(
       for (let wi = 0; wi < 4; wi++) {
         const wg = new THREE.Group();
         wg.position.set(wxOffsets[wi][0], wheelRadius, wxOffsets[wi][1]);
-        const t = new THREE.Mesh(escortTireGeo, sharedRubberMat);
-        const r = new THREE.Mesh(escortRimGeo, sharedRimMat);
+        const t = setMeshShadow(new THREE.Mesh(escortTireGeo, sharedRubberMat));
+        const r = setMeshShadow(new THREE.Mesh(escortRimGeo, sharedRimMat));
         wg.add(t, r);
         g.add(wg);
         wheels.push(wg);
@@ -880,6 +1216,8 @@ export function createEntityModels(
     convoyEntries.push({
       group: g,
       shadow,
+      shadowMat,
+      shadowBaseOpacity,
       role: v.role,
       wheels,
       wheelRadius,
@@ -903,75 +1241,132 @@ export function createEntityModels(
   // 3. VANE (ARTICULATED MONSTER HUNTER)
   // =========================================================================
   const vaneGroup = addRoot(new THREE.Group());
-  const vaneShadow = makeContactShadow(1.55, 1.55, 0.65);
+  const vaneShadowParts = makeContactShadow(1.55, 1.55, 0.65);
+  const vaneShadow = vaneShadowParts.mesh;
+  const vaneShadowMat = vaneShadowParts.mat;
 
   const vaneBodyPivot = new THREE.Group();
   vaneBodyPivot.position.set(0, 0.96, 0);
   vaneGroup.add(vaneBodyPivot);
 
-  const vaneCoatMat = trackMat(new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.78, metalness: 0.22 }));
-  const vaneArmorMat = trackMat(new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.35, metalness: 0.68 }));
-  const vaneTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.55 }));
+  const vaneCoatMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#1b2434',
+      map: organicMap,
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
+      roughness: 0.76,
+      metalness: 0.12,
+      sheen: 0.85,
+      sheenRoughness: 0.5,
+      sheenColor: '#94a3b8',
+      envMapIntensity: 1.15
+    })
+  );
+  const vaneArmorMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: '#cbd5e1',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
+      roughness: 0.28,
+      metalness: 0.82,
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.18,
+      envMapIntensity: 1.5
+    })
+  );
+  const vaneTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#3b495e',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
+      roughness: 0.38,
+      metalness: 0.72,
+      envMapIntensity: 1.3
+    })
+  );
 
   // Torso & armored breastplate
-  const torso = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.62, 0.32)), vaneArmorMat);
+  const torso = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.62, 0.32)), vaneArmorMat));
   torso.position.set(0, 0.24, 0);
-  const collar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 0.16, 8)), vaneCoatMat);
+  const collar = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.28, 0.16, 8)), vaneCoatMat));
   collar.position.set(0, 0.56, -0.02);
-  const belt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.12, 0.34)), sharedDarkSteelMat);
+  const belt = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.52, 0.12, 0.34)), sharedDarkSteelMat));
   belt.position.set(0, -0.06, 0);
   vaneBodyPivot.add(torso, collar, belt);
 
   // Flared trench cloak tails (rear + 2 angled side panels)
   const cloakPivot = new THREE.Group();
   cloakPivot.position.set(0, 0.48, -0.16);
-  const cloakBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.96, 0.08)), vaneCoatMat);
+  const cloakBack = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.64, 0.96, 0.08)), vaneCoatMat));
   cloakBack.position.set(0, -0.48, -0.08);
-  const cloakHemL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.88, 0.07)), vaneCoatMat);
+  const cloakHemL = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.88, 0.07)), vaneCoatMat));
   cloakHemL.position.set(-0.34, -0.45, -0.02);
   cloakHemL.rotation.y = 0.35;
-  const cloakHemR = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.88, 0.07)), vaneCoatMat);
+  const cloakHemR = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.88, 0.07)), vaneCoatMat));
   cloakHemR.position.set(0.34, -0.45, -0.02);
   cloakHemR.rotation.y = -0.35;
   cloakPivot.add(cloakBack, cloakHemL, cloakHemR);
   vaneBodyPivot.add(cloakPivot);
 
-  // Head / Helmet with glowing visor slit
-  const head = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.32, 0.34)), vaneTrimMat);
+  // Head / Helmet with glowing HDR visor slit
+  const head = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.30, 0.32, 0.34)), vaneTrimMat));
   head.position.set(0, 0.78, 0.02);
-  const hoodCrest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.34, 0.10, 0.40)), vaneCoatMat);
+  const hoodCrest = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.34, 0.10, 0.40)), vaneCoatMat));
   hoodCrest.position.set(0, 0.94, 0.0);
   const vaneVisorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#7dd3fc',
       emissive: '#38f9ff',
-      emissiveIntensity: 1.5,
-      roughness: 0.15
+      emissiveIntensity: 1.8,
+      roughness: 0.12,
+      metalness: 0.15
     })
   );
-  const visor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.065, 0.06)), vaneVisorMat);
+  const visor = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.26, 0.065, 0.06)), vaneVisorMat), false, true);
   visor.position.set(0, 0.79, 0.19);
   vaneBodyPivot.add(head, hoodCrest, visor);
 
-  // Back toxicity vials (3 glass canisters with dynamic fluid level & color)
+  // Back toxicity vials (3 clearcoat glass canisters with HDR dynamic fluid)
   const vialRack = new THREE.Group();
   vialRack.position.set(0, 0.28, -0.22);
-  const rackPlate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.26, 0.08)), sharedDarkSteelMat);
+  const rackPlate = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 0.26, 0.08)), sharedDarkSteelMat));
   vialRack.add(rackPlate);
-  const vialFluidMats: THREE.MeshBasicMaterial[] = [];
+  const vialFluidMats: THREE.MeshStandardMaterial[] = [];
   const vialFluidMeshes: THREE.Mesh[] = [];
-  const vialShellGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.32, 8));
-  const vialFluidGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.28, 8));
+  const vialShellGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.32, 10));
+  const vialFluidGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.28, 10));
   const vialShellMat = trackMat(
-    new THREE.MeshBasicMaterial({ color: '#94a3b8', transparent: true, opacity: 0.35, depthWrite: false })
+    new THREE.MeshPhysicalMaterial({
+      color: '#cbd5e1',
+      roughness: 0.06,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      ior: 1.5,
+      transparent: true,
+      opacity: 0.38,
+      envMapIntensity: 1.85,
+      depthWrite: false
+    })
   );
   for (let i = 0; i < 3; i++) {
     const vx = (i - 1) * 0.13;
-    const shell = new THREE.Mesh(vialShellGeo, vialShellMat);
+    const shell = setMeshShadow(new THREE.Mesh(vialShellGeo, vialShellMat), false, true);
     shell.position.set(vx, 0.04, -0.06);
     shell.rotation.z = (i - 1) * 0.10;
-    const fMat = trackMat(new THREE.MeshBasicMaterial({ color: '#0891b2' }));
-    const fluid = new THREE.Mesh(vialFluidGeo, fMat);
+    const fMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#0891b2',
+        emissive: '#0891b2',
+        emissiveIntensity: 2.3,
+        roughness: 0.16,
+        metalness: 0.1
+      })
+    );
+    const fluid = setMeshShadow(new THREE.Mesh(vialFluidGeo, fMat));
     fluid.position.set(vx, 0.04, -0.06);
     fluid.rotation.z = (i - 1) * 0.10;
     vialRack.add(shell, fluid);
@@ -985,57 +1380,71 @@ export function createEntityModels(
   const bootGeo = trackGeo(new THREE.BoxGeometry(0.20, 0.34, 0.28));
   const leftLegPivot = new THREE.Group();
   leftLegPivot.position.set(-0.16, -0.10, 0);
-  const lThigh = new THREE.Mesh(legGeo, vaneTrimMat);
+  const lThigh = setMeshShadow(new THREE.Mesh(legGeo, vaneTrimMat));
   lThigh.position.set(0, -0.28, 0);
-  const lBoot = new THREE.Mesh(bootGeo, sharedDarkSteelMat);
+  const lBoot = setMeshShadow(new THREE.Mesh(bootGeo, sharedDarkSteelMat));
   lBoot.position.set(0, -0.70, 0.04);
   leftLegPivot.add(lThigh, lBoot);
 
   const rightLegPivot = new THREE.Group();
   rightLegPivot.position.set(0.16, -0.10, 0);
-  const rThigh = new THREE.Mesh(legGeo, vaneTrimMat);
+  const rThigh = setMeshShadow(new THREE.Mesh(legGeo, vaneTrimMat));
   rThigh.position.set(0, -0.28, 0);
-  const rBoot = new THREE.Mesh(bootGeo, sharedDarkSteelMat);
+  const rBoot = setMeshShadow(new THREE.Mesh(bootGeo, sharedDarkSteelMat));
   rBoot.position.set(0, -0.70, 0.04);
   rightLegPivot.add(rThigh, rBoot);
   vaneBodyPivot.add(leftLegPivot, rightLegPivot);
 
-  // Articulated arms
+  // Articulated arms & tactical pauldrons
   const pauldronGeo = trackGeo(new THREE.BoxGeometry(0.24, 0.18, 0.24));
   const armGeo = trackGeo(new THREE.BoxGeometry(0.15, 0.58, 0.16));
   const leftArmPivot = new THREE.Group();
   leftArmPivot.position.set(-0.38, 0.44, 0);
-  leftArmPivot.add(new THREE.Mesh(pauldronGeo, vaneArmorMat));
-  const lArm = new THREE.Mesh(armGeo, vaneCoatMat);
+  leftArmPivot.add(setMeshShadow(new THREE.Mesh(pauldronGeo, vaneArmorMat)));
+  const lArm = setMeshShadow(new THREE.Mesh(armGeo, vaneCoatMat));
   lArm.position.set(0, -0.28, 0.04);
   leftArmPivot.add(lArm);
 
   const rightArmPivot = new THREE.Group();
   rightArmPivot.position.set(0.38, 0.44, 0);
-  rightArmPivot.add(new THREE.Mesh(pauldronGeo, vaneArmorMat));
-  const rArm = new THREE.Mesh(armGeo, vaneCoatMat);
+  rightArmPivot.add(setMeshShadow(new THREE.Mesh(pauldronGeo, vaneArmorMat)));
+  const rArm = setMeshShadow(new THREE.Mesh(armGeo, vaneCoatMat));
   rArm.position.set(0, -0.28, 0.04);
   rightArmPivot.add(rArm);
 
-  // Rune Rift-Blade mounted to right hand
+  // Rune Rift-Blade mounted to right hand (normal-mapped core + HDR emissive edge)
   const bladeGroup = new THREE.Group();
   bladeGroup.position.set(0.02, -0.52, 0.12);
-  const bladeHilt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.34)), sharedDarkSteelMat);
-  const bladeGuard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.08, 0.08)), sharedChromeMat);
+  const bladeHilt = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.08, 0.34)), sharedDarkSteelMat));
+  const bladeGuard = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.08, 0.08)), sharedChromeMat));
   bladeGuard.position.set(0, 0, 0.18);
   const bladeSteelMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       color: '#e2e8f0',
+      map: metalMap,
+      normalMap: metalNormalMap,
+      roughnessMap: metalRoughnessMap,
       emissive: '#334155',
       emissiveIntensity: 0.45,
-      metalness: 0.88,
-      roughness: 0.16
+      metalness: 0.90,
+      roughness: 0.16,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.65
     })
   );
-  const bladeCoreMat = trackMat(new THREE.MeshBasicMaterial({ color: '#e2e8f0' }));
-  const bladeBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.16, 1.56)), bladeSteelMat);
+  const bladeCoreMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#e2e8f0',
+      emissive: '#64748b',
+      emissiveIntensity: 0.65,
+      roughness: 0.16,
+      metalness: 0.35
+    })
+  );
+  const bladeBody = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 0.16, 1.56)), bladeSteelMat));
   bladeBody.position.set(0, 0, 0.96);
-  const bladeEdge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.025, 0.21, 1.48)), bladeCoreMat);
+  const bladeEdge = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.025, 0.21, 1.48)), bladeCoreMat), false, true);
   bladeEdge.position.set(0, 0.02, 0.98);
   bladeGroup.add(bladeHilt, bladeGuard, bladeBody, bladeEdge);
   rightArmPivot.add(bladeGroup);
@@ -1047,12 +1456,13 @@ export function createEntityModels(
   slashGeo.rotateY(-Math.PI * 0.5);
   const slashMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: new THREE.Color('#22d3ee').multiplyScalar(2.1),
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.0,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const slashArc = new THREE.Mesh(slashGeo, slashMat);
@@ -1078,12 +1488,13 @@ export function createEntityModels(
   // Bio-Sign expanding ring
   const signRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: new THREE.Color('#22d3ee').multiplyScalar(1.9),
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const signRingGeo = trackGeo(new THREE.RingGeometry(1.35, 2.05, 28));
@@ -1094,12 +1505,13 @@ export function createEntityModels(
   // Witch-Sight expanding sonar ring
   const witchRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#38f9ff',
+      color: new THREE.Color('#38f9ff').multiplyScalar(1.75),
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.55,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const witchRingGeo = trackGeo(new THREE.RingGeometry(1.85, 2.35, 36));
@@ -1111,36 +1523,62 @@ export function createEntityModels(
   // 4. VOLTAIC KRAKEN-HOUND (APEX BEAST)
   // =========================================================================
   const beastGroup = addRoot(new THREE.Group());
-  const beastShadow = makeContactShadow(5.2, 5.8, 0.72);
+  const beastShadowParts = makeContactShadow(5.2, 5.8, 0.72);
+  const beastShadow = beastShadowParts.mesh;
+  const beastShadowMat = beastShadowParts.mat;
   const beastBodyPivot = new THREE.Group();
   beastBodyPivot.position.set(0, 1.32, 0);
   beastGroup.add(beastBodyPivot);
 
   const chitinMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: '#17202e',
+    new THREE.MeshPhysicalMaterial({
+      color: '#1b2638',
+      map: organicMap,
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
       emissive: '#083344',
       emissiveIntensity: 0.65,
-      roughness: 0.42,
-      metalness: 0.55
+      roughness: 0.34,
+      metalness: 0.38,
+      iridescence: 0.88,
+      iridescenceIOR: 1.38,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.5
     })
   );
   const chitinAccentMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: '#263447',
+    new THREE.MeshPhysicalMaterial({
+      color: '#293a52',
+      map: organicMap,
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
       emissive: '#06b6d4',
       emissiveIntensity: 0.42,
-      roughness: 0.36,
-      metalness: 0.65
+      roughness: 0.30,
+      metalness: 0.45,
+      iridescence: 0.88,
+      iridescenceIOR: 1.38,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.5
     })
   );
-  const beastEyeMat = trackMat(new THREE.MeshBasicMaterial({ color: '#22d3ee' }));
+  const beastEyeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#22d3ee',
+      emissive: '#22d3ee',
+      emissiveIntensity: 3.2,
+      roughness: 0.12,
+      metalness: 0.1
+    })
+  );
 
   // Ribbed chitin carapace & hunched forequarters
-  const thorax = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(1.18, 0)), chitinMat);
+  const thorax = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(1.18, 0)), chitinMat));
   thorax.scale.set(1.22, 0.92, 1.15);
   thorax.position.set(0, 0.22, 0.62);
-  const abdomen = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.95, 0)), chitinMat);
+  const abdomen = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.95, 0)), chitinMat));
   abdomen.scale.set(1.02, 0.72, 1.48);
   abdomen.position.set(0, -0.05, -0.78);
   beastBodyPivot.add(thorax, abdomen);
@@ -1149,13 +1587,13 @@ export function createEntityModels(
   const spinePlateGeo = trackGeo(new THREE.BoxGeometry(1.58, 0.32, 0.46));
   for (let i = 0; i < 4; i++) {
     const segScale = 1.05 - i * 0.14;
-    const rib = new THREE.Mesh(spinePlateGeo, chitinAccentMat);
+    const rib = setMeshShadow(new THREE.Mesh(spinePlateGeo, chitinAccentMat));
     rib.scale.set(segScale, segScale, 1);
     rib.position.set(0, 0.80 - i * 0.16, 0.88 - i * 0.64);
     rib.rotation.x = -0.18;
     beastBodyPivot.add(rib);
 
-    const fin = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.16, 0.85, 5)), chitinAccentMat);
+    const fin = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.16, 0.85, 5)), chitinAccentMat));
     fin.position.set(0, 1.16 - i * 0.16, 0.78 - i * 0.64);
     fin.rotation.x = -0.62;
     beastBodyPivot.add(fin);
@@ -1164,18 +1602,18 @@ export function createEntityModels(
   // Beast head, mandibles, eyes
   const beastHeadGroup = new THREE.Group();
   beastHeadGroup.position.set(0, 0.14, 1.88);
-  const skull = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.82, 1.52, 6)), chitinMat);
+  const skull = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.82, 1.52, 6)), chitinMat));
   skull.rotation.x = Math.PI * 0.5;
   skull.scale.set(1.08, 1.0, 0.78);
   beastHeadGroup.add(skull);
   for (let s = -1; s <= 1; s += 2) {
-    const tusk = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.12, 0.78, 5)), boneMat);
+    const tusk = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.12, 0.78, 5)), boneMat));
     tusk.position.set(s * 0.44, -0.18, 0.56);
     tusk.rotation.set(Math.PI * 0.46, 0, -s * 0.25);
     beastHeadGroup.add(tusk);
-    const eyeA = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.10, 8, 8)), beastEyeMat);
+    const eyeA = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.10, 8, 8)), beastEyeMat), false, true);
     eyeA.position.set(s * 0.34, 0.22, 0.32);
-    const eyeB = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.065, 6, 6)), beastEyeMat);
+    const eyeB = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.065, 6, 6)), beastEyeMat), false, true);
     eyeB.position.set(s * 0.48, 0.12, 0.10);
     beastHeadGroup.add(eyeA, eyeB);
   }
@@ -1187,19 +1625,22 @@ export function createEntityModels(
   const glandMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#22d3ee',
+      normalMap: organicNormalMap,
+      roughnessMap: organicRoughnessMap,
       emissive: '#06b6d4',
-      emissiveIntensity: 1.9,
+      emissiveIntensity: 3.0,
       roughness: 0.18,
-      metalness: 0.1
+      metalness: 0.12,
+      envMapIntensity: 1.2
     })
   );
-  const glandCore = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.62, 12, 12)), glandMat);
+  const glandCore = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.62, 12, 12)), glandMat));
   glandCore.scale.set(1.08, 0.85, 1.25);
-  const glandLobeL = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.36, 10, 10)), glandMat);
+  const glandLobeL = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.36, 10, 10)), glandMat));
   glandLobeL.position.set(-0.48, -0.05, 0.06);
-  const glandLobeR = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.36, 10, 10)), glandMat);
+  const glandLobeR = setMeshShadow(new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.36, 10, 10)), glandMat));
   glandLobeR.position.set(0.48, -0.05, 0.06);
-  const glandGlow = makeCrossGlow(2.5, '#38f9ff', 0.65);
+  const glandGlow = makeCrossGlow(2.5, '#38f9ff', 0.60);
   glandGroup.add(glandCore, glandLobeL, glandLobeR, glandGlow);
   beastBodyPivot.add(glandGroup);
 
@@ -1221,16 +1662,16 @@ export function createEntityModels(
     const isFront = cfg[2];
     const hip = new THREE.Group();
     hip.position.set(cfg[0], -0.02, cfg[1]);
-    const upper = new THREE.Mesh(upperLegGeo, chitinAccentMat);
+    const upper = setMeshShadow(new THREE.Mesh(upperLegGeo, chitinAccentMat));
     upper.position.set(side * 0.28, -0.35, 0.10);
     upper.rotation.z = side * 0.52;
     const knee = new THREE.Group();
     knee.position.set(side * 0.56, -0.68, 0.18);
-    const lower = new THREE.Mesh(lowerLegGeo, chitinMat);
+    const lower = setMeshShadow(new THREE.Mesh(lowerLegGeo, chitinMat));
     lower.position.set(side * 0.08, -0.56, 0.12);
     lower.rotation.z = -side * 0.14;
     for (let c = -1; c <= 1; c++) {
-      const claw = new THREE.Mesh(clawGeo, boneMat);
+      const claw = setMeshShadow(new THREE.Mesh(clawGeo, boneMat));
       claw.position.set(side * 0.10 + c * 0.12, -1.16, 0.36);
       claw.rotation.x = 0.28;
       knee.add(claw);
@@ -1265,7 +1706,7 @@ export function createEntityModels(
         sg.position.set(0, 0, 0.78);
       }
       const scale = 1 - s * 0.18;
-      const m = new THREE.Mesh(segBaseGeo, s === 3 ? glandMat : chitinAccentMat);
+      const m = setMeshShadow(new THREE.Mesh(segBaseGeo, s === 3 ? glandMat : chitinAccentMat));
       m.scale.set(scale, scale, 1);
       sg.add(m);
       parent.add(sg);
@@ -1278,12 +1719,13 @@ export function createEntityModels(
   // Beast telegraph ring
   const telegraphRingMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: '#ef4444',
+      color: new THREE.Color('#ef4444').multiplyScalar(1.9),
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const telegraphGeo = trackGeo(new THREE.RingGeometry(2.35, 3.35, 32));
@@ -1307,25 +1749,31 @@ export function createEntityModels(
     rigGroup.position.set(rig.pos.x, rig.pos.y, rig.pos.z);
     rigGroup.rotation.set(rig.pitch, rig.yaw, rig.roll, 'YXZ');
 
+    const rigElev = Math.max(0, rig.pos.y - 0.52);
+    const rigShadowFactor = 1 / (1 + rigElev * 0.45);
+    const rigShadowSpread = 0.85 + 0.15 * rigShadowFactor;
     rigShadow.position.set(rig.pos.x, 0.03, rig.pos.z);
     rigShadow.rotation.y = rig.yaw;
+    rigShadow.scale.set(rigShadowSpread, 1, rigShadowSpread);
+    rigShadowMat.opacity = 0.72 * rigShadowFactor;
 
     const sinY = Math.sin(rig.yaw);
     const cosY = Math.cos(rig.yaw);
     rigLightPool.position.set(rig.pos.x + sinY * 8.4, 0.04, rig.pos.z + cosY * 8.4);
     rigLightPool.rotation.y = rig.yaw;
+    headlampPointLight.intensity = 24 + w.weather.stormIntensity * 12;
 
     // V8 blower spinning belt/pulley scaled by speedMph
     pulleyPhase += (3.2 + Math.abs(rig.speedMph) * 0.55) * safeDt;
     blowerTopPulley.rotation.z = pulleyPhase;
     blowerLowerPulley.rotation.z = pulleyPhase * 1.25;
 
-    // Brake light bar intensification
+    // Brake light bar HDR intensification
     const braking = w.input.brake > 0.05 || w.input.handbrake;
     const brakePower = braking ? 1.0 : rig.drifting ? 0.55 : 0.0;
     brakeBarMat.emissive.copy(COL_BRAKE_DIM).lerp(COL_BRAKE_HOT, brakePower);
-    brakeBarMat.emissiveIntensity = 0.65 + brakePower * 2.6;
-    brakeGlowMat.opacity = 0.18 + brakePower * 0.68;
+    brakeBarMat.emissiveIntensity = 0.65 + brakePower * 2.75;
+    brakeGlowMat.opacity = 0.18 + brakePower * 0.64;
     const haloScale = 1.0 + brakePower * 0.45;
     brakeHaloL.scale.set(haloScale, haloScale, 1);
     brakeHaloR.scale.set(haloScale, haloScale, 1);
@@ -1339,23 +1787,28 @@ export function createEntityModels(
       wp.pivot.rotation.y = i < 2 ? rig.steerAngleRad : 0;
       wp.spinGroup.rotation.x = ws.spinAngleRad;
       wp.caliperMat.emissive.copy(COL_CALIPER_IDLE).lerp(COL_CALIPER_HOT, brakePower);
-      wp.caliperMat.emissiveIntensity = 0.7 + brakePower * 2.0;
+      wp.caliperMat.emissiveIntensity = 0.7 + brakePower * 2.7;
     }
 
-    // Nitro-Ichor exhaust flicker
+    // Nitro-Ichor exhaust flicker + local rear PointLight
     const nitroOn = rig.nitroActive;
     nitroGroupL.visible = nitroOn;
     nitroGroupR.visible = nitroOn;
+    nitroGlowLight.visible = nitroOn;
     if (nitroOn) {
       const flick = 0.85 + Math.sin(elapsedSec * 52.0) * 0.24 + Math.cos(elapsedSec * 37.0) * 0.12;
       nitroGroupL.scale.set(1.0 + (flick - 1) * 0.3, 1.0 + (flick - 1) * 0.3, 1.15 * flick);
       nitroGroupR.scale.set(1.0 + (flick - 1) * 0.3, 1.0 + (flick - 1) * 0.3, 1.15 * flick);
+      nitroGlowLight.intensity = 16 + flick * 6;
+    } else {
+      nitroGlowLight.intensity = 0;
     }
 
     // Kraken-Hound Apex Trophy mount
     trophyGroup.visible = rig.mountedTrophy === 'KRAKEN_HOUND_HEAD';
     if (trophyGroup.visible) {
       trophyGlowMat.color.copy(COL_ELECTRIC_CYAN).lerp(COL_TEAL, 0.35 + 0.35 * Math.sin(elapsedSec * 4.5));
+      trophyGlowMat.emissive.copy(trophyGlowMat.color);
     }
 
     // Swiveling Roof Harpoon Turret tracking tipPos
@@ -1423,8 +1876,14 @@ export function createEntityModels(
 
       entry.group.position.set(v.pos.x, v.pos.y, v.pos.z);
       entry.group.rotation.y = v.yaw;
+
+      const vElev = Math.max(0, v.pos.y);
+      const vShadowFactor = 1 / (1 + vElev * 0.42);
+      const vShadowSpread = 0.85 + 0.15 * vShadowFactor;
       entry.shadow.position.set(v.pos.x, 0.03, v.pos.z);
       entry.shadow.rotation.y = v.yaw;
+      entry.shadow.scale.set(vShadowSpread, 1, vShadowSpread);
+      entry.shadowMat.opacity = entry.shadowBaseOpacity * vShadowFactor;
 
       // Spin all wheels according to vehicle speed
       entry.wheelAngle += (v.speedMps / entry.wheelRadius) * safeDt;
@@ -1437,7 +1896,7 @@ export function createEntityModels(
 
       if (entry.role === 'ICHOR_TANKER') {
         if (entry.vatCoreMat) {
-          entry.vatCoreMat.emissiveIntensity = 1.15 + 0.35 * Math.sin(elapsedSec * 4.0);
+          entry.vatCoreMat.emissiveIntensity = 2.3 + 0.45 * Math.sin(elapsedSec * 4.0);
         }
         if (entry.deckRailMat) {
           if (v.hijacked) {
@@ -1445,6 +1904,7 @@ export function createEntityModels(
           } else {
             entry.deckRailMat.color.copy(COL_CYAN);
           }
+          entry.deckRailMat.emissive.copy(entry.deckRailMat.color);
         }
 
         // Physical Armor Plates with full 3-axis tumbling when detached
@@ -1482,8 +1942,12 @@ export function createEntityModels(
       } else if (entry.role === 'HEAT_INTERCEPTOR') {
         const flashPhase = Math.sin(elapsedSec * 20.0 + i * 2.1) > 0;
         if (entry.flasherLeftMat && entry.flasherRightMat) {
-          entry.flasherLeftMat.color.setHex(flashPhase ? 0xff2222 : 0x3b0a0a);
-          entry.flasherRightMat.color.setHex(flashPhase ? 0x0a2e38 : 0x22f3ff);
+          entry.flasherLeftMat.color.copy(flashPhase ? COL_SIREN_RED_ON : COL_SIREN_RED_OFF);
+          entry.flasherLeftMat.emissive.copy(flashPhase ? COL_SIREN_RED_ON : COL_SIREN_RED_OFF);
+          entry.flasherLeftMat.emissiveIntensity = flashPhase ? 3.6 : 0.15;
+          entry.flasherRightMat.color.copy(flashPhase ? COL_SIREN_CYAN_OFF : COL_SIREN_CYAN_ON);
+          entry.flasherRightMat.emissive.copy(flashPhase ? COL_SIREN_CYAN_OFF : COL_SIREN_CYAN_ON);
+          entry.flasherRightMat.emissiveIntensity = flashPhase ? 0.15 : 3.6;
         }
         if (entry.flasherGlowLeft && entry.flasherGlowRight) {
           entry.flasherGlowLeft.visible = flashPhase;
@@ -1491,7 +1955,9 @@ export function createEntityModels(
         }
       } else if (entry.flasherLeftMat) {
         const pulse = Math.sin(elapsedSec * 12.0 + i * 1.7) > 0;
-        entry.flasherLeftMat.color.setHex(pulse ? 0xfbbf24 : 0x78350f);
+        entry.flasherLeftMat.color.copy(pulse ? COL_BEACON_ON : COL_BEACON_OFF);
+        entry.flasherLeftMat.emissive.copy(pulse ? COL_BEACON_ON : COL_BEACON_OFF);
+        entry.flasherLeftMat.emissiveIntensity = pulse ? 3.6 : 0.2;
       }
     }
 
@@ -1529,7 +1995,7 @@ export function createEntityModels(
       } else {
         vaneVisorMat.color.copy(COL_VISOR_IDLE);
         vaneVisorMat.emissive.copy(COL_CYAN);
-        vaneVisorMat.emissiveIntensity = 1.25;
+        vaneVisorMat.emissiveIntensity = 1.65;
       }
 
       // Back toxicity vials live ramp: dark cyan (0%) -> toxic lime-amber (>=75%)
@@ -1545,21 +2011,29 @@ export function createEntityModels(
           scratchColorA.copy(COL_TOXIC_HIGH).lerp(COL_AMBER, toxPulse);
         }
         vialFluidMats[i].color.copy(scratchColorA);
+        vialFluidMats[i].emissive.copy(scratchColorA);
+        vialFluidMats[i].emissiveIntensity = 1.9 + toxRatio * 0.7 + toxPulse * 0.8;
       }
 
-      // Rune Rift-Blade oil tint
+      // Rune Rift-Blade oil tint & HDR emissive edge
       if (st.activeBladeOil === 'THERMITE_OIL') {
         bladeCoreMat.color.copy(COL_ORANGE);
+        bladeCoreMat.emissive.copy(COL_ORANGE);
+        bladeCoreMat.emissiveIntensity = 2.6;
         bladeSteelMat.emissive.copy(COL_AMBER);
         bladeSteelMat.emissiveIntensity = 1.35;
       } else if (st.activeBladeOil === 'VOLTAIC_BANE_OIL') {
         bladeCoreMat.color.copy(COL_ELECTRIC_CYAN);
+        bladeCoreMat.emissive.copy(COL_ELECTRIC_CYAN);
+        bladeCoreMat.emissiveIntensity = 2.6;
         bladeSteelMat.emissive.copy(COL_CYAN);
         bladeSteelMat.emissiveIntensity = 1.45;
       } else {
         bladeCoreMat.color.copy(COL_SILVER);
-        bladeSteelMat.emissive.setHex(0x334155);
-        bladeSteelMat.emissiveIntensity = 0.4;
+        bladeCoreMat.emissive.copy(COL_BLADE_IDLE_EMISSIVE);
+        bladeCoreMat.emissiveIntensity = 0.55;
+        bladeSteelMat.emissive.copy(COL_BLADE_IDLE_EMISSIVE);
+        bladeSteelMat.emissiveIntensity = 0.35;
       }
 
       // Stride, cloak sway, dodge-roll somersault & attack poses
@@ -1602,16 +2076,18 @@ export function createEntityModels(
             slashArc.scale.set(1.0, 1.0, 1.0);
           }
           slashArc.visible = u > 0.08 && u < 0.88;
-          slashMat.color.copy(
-            st.activeBladeOil === 'THERMITE_OIL'
-              ? COL_ORANGE
-              : st.activeBladeOil === 'VOLTAIC_BANE_OIL'
-                ? COL_ELECTRIC_CYAN
-                : isHeavy
-                  ? COL_AMBER
-                  : COL_CYAN
-          );
-          slashMat.opacity = Math.sin(clampNum((u - 0.08) / 0.80, 0, 1) * Math.PI) * 0.9;
+          slashMat.color
+            .copy(
+              st.activeBladeOil === 'THERMITE_OIL'
+                ? COL_ORANGE
+                : st.activeBladeOil === 'VOLTAIC_BANE_OIL'
+                  ? COL_ELECTRIC_CYAN
+                  : isHeavy
+                    ? COL_AMBER
+                    : COL_CYAN
+            )
+            .multiplyScalar(2.1);
+          slashMat.opacity = Math.sin(clampNum((u - 0.08) / 0.80, 0, 1) * Math.PI) * 0.88;
         } else if (st.action === 'PARRY_STANCE') {
           leftArmPivot.rotation.set(-1.15, 0.4, 0.35);
           rightArmPivot.rotation.set(-1.25, -0.55, -0.4);
@@ -1626,6 +2102,15 @@ export function createEntityModels(
           slashArc.visible = false;
         }
       }
+
+      // Height-modulated contact shadow (responds to vault height, roof height, and roll jump)
+      const vaneElev =
+        Math.max(0, st.pos.y - (vaneGroundY - 0.03)) +
+        Math.max(0, vaneBodyPivot.position.y - 0.96);
+      const vaneShadowFactor = 1 / (1 + vaneElev * 0.45);
+      const vaneShadowSpread = 0.78 + 0.22 * vaneShadowFactor;
+      vaneShadow.scale.set(vaneShadowSpread, 1, vaneShadowSpread);
+      vaneShadowMat.opacity = 0.65 * vaneShadowFactor;
 
       // Kinetic Ward wireframe sphere
       wardSphere.visible = st.kineticWardCharges > 0;
@@ -1648,13 +2133,13 @@ export function createEntityModels(
       signRing.scale.set(sc, 1, sc);
       signRingMat.opacity = (1 - progress) * 0.92;
       if (st.lastCastSign === 'SLAG_FLARE') {
-        signRingMat.color.copy(COL_AMBER);
+        signRingMat.color.copy(COL_AMBER).multiplyScalar(1.9);
       } else if (st.lastCastSign === 'SIREN_HEX') {
-        signRingMat.color.copy(COL_CRIMSON);
+        signRingMat.color.copy(COL_CRIMSON).multiplyScalar(1.9);
       } else if (st.lastCastSign === 'KINETIC_WARD') {
-        signRingMat.color.copy(COL_TEAL);
+        signRingMat.color.copy(COL_TEAL).multiplyScalar(1.9);
       } else {
-        signRingMat.color.copy(COL_CYAN);
+        signRingMat.color.copy(COL_CYAN).multiplyScalar(1.9);
       }
     } else {
       signRing.visible = false;
@@ -1695,12 +2180,26 @@ export function createEntityModels(
           ? 1.24 + 0.22 * Math.sin(elapsedSec * 24.0)
           : 1.0 + 0.10 * Math.sin(elapsedSec * 5.2);
         glandGroup.scale.set(gPulse, gPulse, gPulse);
-        glandMat.emissiveIntensity = isArcTele ? 3.8 : 1.7 + 0.4 * Math.sin(elapsedSec * 5.2);
+        glandMat.emissiveIntensity =
+          b.state === 'SLAIN_HARVESTABLE'
+            ? 0.25
+            : isArcTele
+              ? 4.2
+              : 2.75 + 0.5 * Math.sin(elapsedSec * 5.2);
         glandGlow.visible = b.state !== 'SLAIN_HARVESTABLE';
       }
 
-      // Telegraph eye shift
-      beastEyeMat.color.copy(isSlamTele ? COL_BEAST_EYE_SLAM : COL_BEAST_EYE_IDLE);
+      // Telegraph eye shift (HDR emissive)
+      if (b.state === 'SLAIN_HARVESTABLE') {
+        beastEyeMat.color.copy(COL_BEAST_EYE_DEAD);
+        beastEyeMat.emissive.copy(COL_BEAST_EYE_DEAD);
+        beastEyeMat.emissiveIntensity = 0.0;
+      } else {
+        const eyeCol = isSlamTele ? COL_BEAST_EYE_SLAM : COL_BEAST_EYE_IDLE;
+        beastEyeMat.color.copy(eyeCol);
+        beastEyeMat.emissive.copy(eyeCol);
+        beastEyeMat.emissiveIntensity = isSlamTele ? 3.8 : 3.0;
+      }
 
       // Pose by AI phase
       let targetPitch = 0;
@@ -1715,14 +2214,15 @@ export function createEntityModels(
         targetPitch = 0.14;
         tentacleFreq = 0;
         tentacleAmp = 0;
-        beastEyeMat.color.setHex(0x1e293b);
         chitinMat.emissiveIntensity = 0.12;
+        chitinAccentMat.emissiveIntensity = 0.08;
       } else if (b.state === 'TELEGRAPH_SLAM') {
         targetBodyY = 1.98 + Math.sin(elapsedSec * 14.0) * 0.10;
         targetPitch = -0.58;
         tentacleFreq = 9.0;
         tentacleAmp = 0.44;
         chitinMat.emissiveIntensity = 0.85;
+        chitinAccentMat.emissiveIntensity = 0.72;
       } else if (b.state === 'STRIKE_SLAM') {
         targetBodyY = 0.96;
         targetPitch = 0.36;
@@ -1734,6 +2234,7 @@ export function createEntityModels(
         tentacleFreq = 14.0;
         tentacleAmp = 0.56;
         chitinMat.emissiveIntensity = 1.25;
+        chitinAccentMat.emissiveIntensity = 1.1;
       } else if (b.state === 'STRIKE_VOLTAIC_ARC') {
         targetBodyY = 1.35;
         targetPitch = -0.18;
@@ -1743,14 +2244,25 @@ export function createEntityModels(
         targetRoll = Math.sin(elapsedSec * 14.0) * 0.16;
         targetPitch = -0.14;
         chitinMat.emissiveIntensity = 0.55;
+        chitinAccentMat.emissiveIntensity = 0.42;
       } else {
         chitinMat.emissiveIntensity = 0.62;
+        chitinAccentMat.emissiveIntensity = 0.42;
       }
 
       const bLerp = clampNum(safeDt * 11.0, 0, 1);
       beastBodyPivot.position.y += (targetBodyY - beastBodyPivot.position.y) * bLerp;
       beastBodyPivot.rotation.x += (targetPitch - beastBodyPivot.rotation.x) * bLerp;
       beastBodyPivot.rotation.z += (targetRoll - beastBodyPivot.rotation.z) * bLerp;
+
+      // Height-modulated Beast contact shadow
+      const beastElev =
+        Math.max(0, b.pos.y - (beastGroundY - 0.03)) +
+        Math.max(0, beastBodyPivot.position.y - 1.32) * 0.5;
+      const beastShadowFactor = 1 / (1 + beastElev * 0.38);
+      const beastShadowSpread = 0.84 + 0.16 * beastShadowFactor;
+      beastShadow.scale.set(beastShadowSpread, 1, beastShadowSpread);
+      beastShadowMat.opacity = 0.72 * beastShadowFactor;
 
       // 4 Articulated clawed legs
       const skitterSpeed = b.state === 'SLAIN_HARVESTABLE' ? 0 : isSlamTele ? 12.0 : 7.5;
@@ -1795,8 +2307,10 @@ export function createEntityModels(
         const pulse = 0.92 + 0.24 * Math.sin(elapsedSec * 16.0);
         telegraphRing.position.set(b.pos.x, beastGroundY + 0.06, b.pos.z);
         telegraphRing.scale.set(pulse, 1, pulse);
-        telegraphRingMat.color.copy(b.telegraphKind === 'VOLTAIC_ARC' ? COL_ELECTRIC_CYAN : COL_CRIMSON);
-        telegraphRingMat.opacity = 0.65 + 0.30 * Math.abs(Math.sin(elapsedSec * 14.0));
+        telegraphRingMat.color
+          .copy(b.telegraphKind === 'VOLTAIC_ARC' ? COL_ELECTRIC_CYAN : COL_CRIMSON)
+          .multiplyScalar(1.9);
+        telegraphRingMat.opacity = 0.58 + 0.28 * Math.abs(Math.sin(elapsedSec * 14.0));
       }
     } else {
       telegraphRing.visible = false;
@@ -1812,6 +2326,9 @@ export function createEntityModels(
   }
 
   function dispose(): void {
+    for (let i = 0; i < ownedLights.length; i++) {
+      ownedLights[i].dispose();
+    }
     for (let i = 0; i < ownedRoots.length; i++) {
       scene.remove(ownedRoots[i]);
     }

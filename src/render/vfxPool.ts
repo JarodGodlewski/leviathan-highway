@@ -25,13 +25,13 @@ const scratchVecB = new THREE.Vector3();
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 
-// Read-only palette constants
+// Read-only palette constants (sparks calibrated for linear HDR bloom)
 const COL_SMOKE_DARK = new THREE.Color('#475569');
 const COL_SMOKE_SALT = new THREE.Color('#c2b28f');
 const COL_SMOKE_NITRO = new THREE.Color('#67e8f9');
-const COL_SPARK_AMBER = new THREE.Color('#fbbf24');
-const COL_SPARK_CYAN = new THREE.Color('#38f9ff');
-const COL_SPARK_CRIMSON = new THREE.Color('#fb7185');
+const COL_SPARK_AMBER = new THREE.Color('#fbbf24').multiplyScalar(2.6);
+const COL_SPARK_CYAN = new THREE.Color('#38f9ff').multiplyScalar(2.5);
+const COL_SPARK_CRIMSON = new THREE.Color('#fb7185').multiplyScalar(2.6);
 const COL_CABLE_AMBER = new THREE.Color('#f59e0b');
 const COL_CABLE_HOT = new THREE.Color('#ef4444');
 const COL_CABLE_WHITE = new THREE.Color('#fff1e0');
@@ -81,19 +81,24 @@ export function createVfxPool(
   }
 
   // =========================================================================
-  // 1. INSTANCED TIRE SMOKE & SALT DUST PLUMES (96 pooled spheres)
+  // 1. INSTANCED TIRE SMOKE & SALT DUST PLUMES (96 pooled lit spheres)
   // =========================================================================
   const smokeGeo = trackGeo(new THREE.IcosahedronGeometry(0.55, 1));
   const smokeMat = trackMat(
-    new THREE.MeshBasicMaterial({
+    new THREE.MeshStandardMaterial({
       color: '#ffffff',
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.85,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.48,
       depthWrite: false
     })
   );
   const smokeMesh = addRoot(new THREE.InstancedMesh(smokeGeo, smokeMat, SMOKE_COUNT));
   smokeMesh.frustumCulled = false;
+  smokeMesh.castShadow = false;
+  smokeMesh.receiveShadow = false;
 
   const smokePos = new Float32Array(SMOKE_COUNT * 3);
   const smokeVel = new Float32Array(SMOKE_COUNT * 3);
@@ -152,16 +157,17 @@ export function createVfxPool(
   }
 
   // =========================================================================
-  // 2. INSTANCED METALLIC SPARKS (64 pooled stretched boxes)
+  // 2. INSTANCED METALLIC SPARKS (64 pooled HDR stretched boxes)
   // =========================================================================
   const sparkGeo = trackGeo(new THREE.BoxGeometry(0.065, 0.065, 0.72));
   const sparkMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const sparkMesh = addRoot(new THREE.InstancedMesh(sparkGeo, sparkMat, SPARK_COUNT));
@@ -253,11 +259,12 @@ export function createVfxPool(
   boltGeo.setAttribute('position', boltAttr);
   const boltMat = trackMat(
     new THREE.LineBasicMaterial({
-      color: '#e0f2fe',
+      color: new THREE.Color('#e0f2fe').multiplyScalar(3.2),
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const boltLine = addRoot(new THREE.Line(boltGeo, boltMat));
@@ -270,11 +277,12 @@ export function createVfxPool(
   branchGeo.setAttribute('position', branchAttr);
   const branchMat = trackMat(
     new THREE.LineBasicMaterial({
-      color: '#38f9ff',
+      color: new THREE.Color('#38f9ff').multiplyScalar(2.4),
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   const branchLine = addRoot(new THREE.Line(branchGeo, branchMat));
@@ -285,12 +293,13 @@ export function createVfxPool(
   const strikeGlowMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: glowSpriteMap,
-      color: '#bae6fd',
+      color: new THREE.Color('#bae6fd').multiplyScalar(1.95),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      toneMapped: false
     })
   );
   const strikeGlow = addRoot(new THREE.Mesh(strikeGlowGeo, strikeGlowMat));
@@ -336,7 +345,12 @@ export function createVfxPool(
   // 5. DYNAMIC TENSION-COLORED HARPOON CABLE & TIP
   // =========================================================================
   const cableGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 1.0, 6));
-  const cableMat = trackMat(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
+  const cableMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f59e0b').multiplyScalar(2.0),
+      toneMapped: false
+    })
+  );
   const cableMesh = addRoot(new THREE.Mesh(cableGeo, cableMat));
   cableMesh.frustumCulled = false;
   cableMesh.visible = false;
@@ -345,13 +359,25 @@ export function createVfxPool(
   const cableVerts = new Float32Array(6);
   const cableCoreAttr = new THREE.BufferAttribute(cableVerts, 3);
   cableCoreGeo.setAttribute('position', cableCoreAttr);
-  const cableLineMat = trackMat(new THREE.LineBasicMaterial({ color: '#fff1e0', transparent: true, opacity: 0.75 }));
+  const cableLineMat = trackMat(
+    new THREE.LineBasicMaterial({
+      color: new THREE.Color('#fff1e0').multiplyScalar(2.3),
+      transparent: true,
+      opacity: 0.78,
+      toneMapped: false
+    })
+  );
   const cableLine = addRoot(new THREE.Line(cableCoreGeo, cableLineMat));
   cableLine.frustumCulled = false;
   cableLine.visible = false;
 
   const harpoonTipGroup = addRoot(new THREE.Group());
-  const spearMat = trackMat(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
+  const spearMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f59e0b').multiplyScalar(2.0),
+      toneMapped: false
+    })
+  );
   const spearBody = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.24, 1.35, 6)).rotateX(Math.PI * 0.5), spearMat);
   harpoonTipGroup.add(spearBody);
   for (let i = 0; i < 3; i++) {
@@ -365,12 +391,13 @@ export function createVfxPool(
   const tipGlowMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: glowSpriteMap,
-      color: '#fbbf24',
+      color: new THREE.Color('#fbbf24').multiplyScalar(2.0),
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      toneMapped: false
     })
   );
   const tipGlow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.5, 1.5)), tipGlowMat);
@@ -637,7 +664,7 @@ export function createVfxPool(
       const bAlpha = clampNum((flash - 0.35) / 0.65, 0, 1);
       boltMat.opacity = 0.45 + bAlpha * 0.55;
       branchMat.opacity = 0.3 + bAlpha * 0.55;
-      strikeGlowMat.opacity = bAlpha * 0.85;
+      strikeGlowMat.opacity = bAlpha * 0.65;
       const gScale = 0.85 + bAlpha * 0.55;
       strikeGlow.scale.set(gScale, gScale, 1);
     } else {
@@ -668,10 +695,12 @@ export function createVfxPool(
       } else {
         scratchColor.copy(COL_CABLE_HOT).lerp(COL_CABLE_WHITE, (tNorm - 0.72) / 0.28);
       }
-      cableMat.color.copy(scratchColor);
-      spearMat.color.copy(scratchColor);
-      tipGlowMat.color.copy(scratchColor);
-      tipGlowMat.opacity = 0.45 + tNorm * 0.5;
+      const cableHdr = 1.9 + tNorm * 1.5;
+      cableMat.color.copy(scratchColor).multiplyScalar(cableHdr);
+      spearMat.color.copy(scratchColor).multiplyScalar(cableHdr * 0.95);
+      cableLineMat.color.copy(COL_CABLE_WHITE).multiplyScalar(2.1 + tNorm * 1.2);
+      tipGlowMat.color.copy(scratchColor).multiplyScalar(1.9 + tNorm * 0.9);
+      tipGlowMat.opacity = 0.36 + tNorm * 0.44;
       const tipGlowScale = 0.75 + tNorm * 0.95;
       tipGlow.scale.set(tipGlowScale, tipGlowScale, 1);
 

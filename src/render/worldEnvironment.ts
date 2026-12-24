@@ -7,7 +7,7 @@ import {
   type WorldState
 } from '../../contracts';
 import { sampleHighwaySpline } from '../convoy-beast/highwaySpline';
-import type { ProceduralTexturePack } from './proceduralTextures';
+import type { ProceduralTexturePack } from './renderContracts';
 
 export interface WorldEnvironmentHandle {
   update: (world: WorldState, dt: number, elapsedSec: number) => void;
@@ -61,6 +61,7 @@ const COLOR_PILLAR_HOT = new THREE.Color('#fde68a');
 const COLOR_HAZARD_AMBER = new THREE.Color('#f59e0b');
 const COLOR_HAZARD_GLOW = new THREE.Color('#fcd34d');
 const scratchColor = new THREE.Color();
+const scratchHdrColor = new THREE.Color();
 
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0;
@@ -249,38 +250,72 @@ export function buildWorldEnvironment(
   stormSkyMesh.frustumCulled = false;
   root.add(stormSkyMesh);
 
+  // Shared unit plane for grounded contact shadow decals
+  const unitShadowGeo = track(new THREE.PlaneGeometry(1, 1));
+  unitShadowGeo.rotateX(-Math.PI / 2);
+  const seabedContactShadowMat = track(
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowMap,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    })
+  );
+  const waterContactShadowMat = track(
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadowMap,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false
+    })
+  );
+
   // 2. Ground Seabed & Animated Bioluminescent Gulf Ocean
   const seabedGeo = track(new THREE.PlaneGeometry(5400, 5400));
   seabedGeo.rotateX(-Math.PI / 2);
   const seabedMat = track(
     new THREE.MeshStandardMaterial({
       map: textures.seabedCoralMap,
+      normalMap: textures.seabedNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.seabedRoughnessMap,
       color: '#bfd0ca',
-      roughness: 0.94,
-      metalness: 0.04
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.9
     })
   );
   const seabedMesh = new THREE.Mesh(seabedGeo, seabedMat);
   seabedMesh.position.y = -1.6;
+  seabedMesh.receiveShadow = true;
   root.add(seabedMesh);
 
   const oceanGeo = track(new THREE.PlaneGeometry(5400, 5400));
   oceanGeo.rotateX(-Math.PI / 2);
   const oceanMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: textures.oceanWaterMap,
+      normalMap: textures.oceanNormalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: textures.oceanRoughnessMap,
       emissiveMap: textures.oceanWaterMap,
       emissive: '#14b8c8',
-      emissiveIntensity: 0.34,
-      roughness: 0.22,
-      metalness: 0.36,
+      emissiveIntensity: 0.28,
+      roughness: 0.14,
+      metalness: 0.14,
+      ior: 1.333,
+      reflectivity: 0.95,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.07,
+      envMapIntensity: 1.75,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.92,
       depthWrite: false
     })
   );
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.position.y = -1.2;
+  oceanMesh.receiveShadow = true;
   root.add(oceanMesh);
 
   // 3. 4800m Seamless Elevated Viaduct Highway
@@ -288,14 +323,22 @@ export function buildWorldEnvironment(
     buildRoadRibbonGeometry(VICE_START_S, VICE_END_S, 160, ROAD_UV_TILE_M, sample)
   );
   const viceRoadMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: textures.asphaltMap,
+      normalMap: textures.asphaltNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: textures.asphaltRoughnessMap,
-      roughness: 0.95,
-      metalness: 0.14
+      roughness: 1.0,
+      metalness: 0.08,
+      clearcoat: 0.62,
+      clearcoatRoughnessMap: textures.asphaltRoughnessMap,
+      clearcoatRoughness: 0.45,
+      envMapIntensity: 1.45
     })
   );
-  root.add(new THREE.Mesh(viceRoadGeo, viceRoadMat));
+  const viceRoadMesh = new THREE.Mesh(viceRoadGeo, viceRoadMat);
+  viceRoadMesh.receiveShadow = true;
+  root.add(viceRoadMesh);
 
   const saltRoadGeo = track(
     buildRoadRibbonGeometry(SALT_START_S, SALT_END_S, 320, ROAD_UV_TILE_M, sample)
@@ -303,21 +346,35 @@ export function buildWorldEnvironment(
   const saltRoadMat = track(
     new THREE.MeshStandardMaterial({
       map: textures.saltRoadMap,
-      roughness: 0.9,
-      metalness: 0.08
+      normalMap: textures.saltRoadNormalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: textures.saltRoadRoughnessMap,
+      roughness: 1.0,
+      metalness: 0.05,
+      envMapIntensity: 1.1
     })
   );
-  root.add(new THREE.Mesh(saltRoadGeo, saltRoadMat));
+  const saltRoadMesh = new THREE.Mesh(saltRoadGeo, saltRoadMat);
+  saltRoadMesh.receiveShadow = true;
+  root.add(saltRoadMesh);
 
   const barrierGeo = track(buildClosedViaductBarrierGeometry(320, sample));
   const barrierMat = track(
     new THREE.MeshStandardMaterial({
-      color: '#46515e',
-      roughness: 0.88,
-      metalness: 0.08
+      map: textures.concreteMap,
+      normalMap: textures.concreteNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.concreteRoughnessMap,
+      color: '#9aa6b4',
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.95
     })
   );
-  root.add(new THREE.Mesh(barrierGeo, barrierMat));
+  const barrierMesh = new THREE.Mesh(barrierGeo, barrierMat);
+  barrierMesh.castShadow = true;
+  barrierMesh.receiveShadow = true;
+  root.add(barrierMesh);
 
   // Emissive chevron marker posts (amber in Isla Vice, cyan in Salt Trench)
   const vicePostStations = Math.floor(VICE_LENGTH_M / 30);
@@ -328,19 +385,48 @@ export function buildWorldEnvironment(
 
   const postStemGeo = track(new THREE.BoxGeometry(0.18, 0.72, 0.22));
   const postStemMat = track(
-    new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.65, metalness: 0.5 })
+    new THREE.MeshStandardMaterial({
+      map: textures.metalMap,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: textures.metalRoughnessMap,
+      color: '#64748b',
+      roughness: 0.34,
+      metalness: 0.86,
+      envMapIntensity: 1.35
+    })
   );
   const postStems = track(new THREE.InstancedMesh(postStemGeo, postStemMat, totalPostCount));
+  postStems.castShadow = true;
+  postStems.receiveShadow = true;
 
   const chevronGeo = track(new THREE.BoxGeometry(0.24, 0.58, 0.78));
   const viceChevronMat = track(
-    new THREE.MeshBasicMaterial({ color: '#f59e0b' })
+    new THREE.MeshStandardMaterial({
+      color: '#f59e0b',
+      emissive: '#f59e0b',
+      emissiveIntensity: 2.5,
+      roughness: 0.25,
+      metalness: 0.15,
+      envMapIntensity: 1.2
+    })
   );
   const saltChevronMat = track(
-    new THREE.MeshBasicMaterial({ color: '#22d3ee' })
+    new THREE.MeshStandardMaterial({
+      color: '#22d3ee',
+      emissive: '#22d3ee',
+      emissiveIntensity: 2.5,
+      roughness: 0.25,
+      metalness: 0.15,
+      envMapIntensity: 1.2
+    })
   );
   const viceChevrons = track(new THREE.InstancedMesh(chevronGeo, viceChevronMat, viceMarkerCount));
+  viceChevrons.castShadow = true;
+  viceChevrons.receiveShadow = true;
   const saltChevrons = track(new THREE.InstancedMesh(chevronGeo, saltChevronMat, saltMarkerCount));
+  saltChevrons.castShadow = true;
+  saltChevrons.receiveShadow = true;
 
   let stemIdx = 0;
   let vIdx = 0;
@@ -395,13 +481,34 @@ export function buildWorldEnvironment(
   const pierStationCount = Math.floor(HIGHWAY_LOOP_LENGTH_M / 120); // 40
   const pierColumnGeo = track(new THREE.CylinderGeometry(1.55, 1.95, 4.2, 8));
   const pierMat = track(
-    new THREE.MeshStandardMaterial({ color: '#39434f', roughness: 0.9, metalness: 0.12 })
+    new THREE.MeshStandardMaterial({
+      map: textures.concreteMap,
+      normalMap: textures.concreteNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.concreteRoughnessMap,
+      color: '#8f9ba8',
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.95
+    })
   );
   const pierColumns = track(new THREE.InstancedMesh(pierColumnGeo, pierMat, pierStationCount * 2));
+  pierColumns.castShadow = true;
+  pierColumns.receiveShadow = true;
   const pierCollarGeo = track(new THREE.CylinderGeometry(2.3, 2.6, 0.72, 8));
   const pierCollars = track(new THREE.InstancedMesh(pierCollarGeo, pierMat, pierStationCount * 2));
+  pierCollars.castShadow = true;
+  pierCollars.receiveShadow = true;
   const pierCapGeo = track(new THREE.BoxGeometry(43.2, 0.92, 3.3));
   const pierCaps = track(new THREE.InstancedMesh(pierCapGeo, pierMat, pierStationCount));
+  pierCaps.castShadow = true;
+  pierCaps.receiveShadow = true;
+  const pierShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, seabedContactShadowMat, pierStationCount * 2)
+  );
+  const pierWaterShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, waterContactShadowMat, pierStationCount * 2)
+  );
 
   for (let i = 0; i < pierStationCount; i++) {
     const s = i * 120;
@@ -429,12 +536,24 @@ export function buildWorldEnvironment(
       dummy.position.set(cx, -1.28, cz);
       dummy.updateMatrix();
       pierCollars.setMatrixAt(inst, dummy.matrix);
+
+      dummy.position.set(cx, -1.55, cz);
+      dummy.scale.set(8.6, 1, 8.6);
+      dummy.updateMatrix();
+      pierShadows.setMatrixAt(inst, dummy.matrix);
+
+      dummy.position.set(cx, -1.16, cz);
+      dummy.scale.set(7.6, 1, 7.6);
+      dummy.updateMatrix();
+      pierWaterShadows.setMatrixAt(inst, dummy.matrix);
     }
   }
   pierColumns.instanceMatrix.needsUpdate = true;
   pierCollars.instanceMatrix.needsUpdate = true;
   pierCaps.instanceMatrix.needsUpdate = true;
-  root.add(pierColumns, pierCollars, pierCaps);
+  pierShadows.instanceMatrix.needsUpdate = true;
+  pierWaterShadows.instanceMatrix.needsUpdate = true;
+  root.add(pierColumns, pierCollars, pierCaps, pierShadows, pierWaterShadows);
 
   // 4. Monumental Sea-Wall Harpoon Gate (s = 1200)
   const gateGroup = new THREE.Group();
@@ -443,21 +562,54 @@ export function buildWorldEnvironment(
   gateGroup.rotation.y = sample.yaw;
 
   const gateConcreteMat = track(
-    new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.78, metalness: 0.22 })
+    new THREE.MeshStandardMaterial({
+      map: textures.concreteMap,
+      normalMap: textures.concreteNormalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: textures.concreteRoughnessMap,
+      color: '#8290a2',
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.95
+    })
   );
   const gateSteelMat = track(
-    new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.52, metalness: 0.68 })
+    new THREE.MeshStandardMaterial({
+      map: textures.metalMap,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.metalRoughnessMap,
+      color: '#94a3b8',
+      roughness: 0.34,
+      metalness: 0.86,
+      envMapIntensity: 1.35
+    })
   );
-  const gateHazardMat = track(new THREE.MeshBasicMaterial({ color: '#f59e0b' }));
-  const gateLensMat = track(new THREE.MeshBasicMaterial({ color: '#fff7d6' }));
+  const gateHazardMat = track(
+    new THREE.MeshStandardMaterial({
+      color: '#f59e0b',
+      emissive: '#f59e0b',
+      emissiveIntensity: 2.4,
+      roughness: 0.25,
+      metalness: 0.2,
+      envMapIntensity: 1.2
+    })
+  );
+  const gateLensMat = track(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fff7d6').multiplyScalar(2.8),
+      toneMapped: false
+    })
+  );
   const gateBeamMat = track(
     new THREE.MeshBasicMaterial({
-      color: '#fde68a',
+      color: new THREE.Color('#fde68a').multiplyScalar(1.45),
       transparent: true,
       opacity: 0.14,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      toneMapped: false
     })
   );
 
@@ -472,41 +624,68 @@ export function buildWorldEnvironment(
     const side = sideIdx === 0 ? -1 : 1;
     const pylon = new THREE.Mesh(pylonGeo, gateConcreteMat);
     pylon.position.set(side * 28.5, 20.5, 0);
+    pylon.castShadow = true;
+    pylon.receiveShadow = true;
+
     const pylonTop = new THREE.Mesh(pylonTopGeo, gateSteelMat);
     pylonTop.position.set(side * 28.5, 42.5, 0);
+    pylonTop.castShadow = true;
+    pylonTop.receiveShadow = true;
+
     const buttress = new THREE.Mesh(buttressGeo, gateConcreteMat);
     buttress.position.set(side * 33.0, 10.5, 0);
+    buttress.castShadow = true;
+    buttress.receiveShadow = true;
+
     const wing = new THREE.Mesh(wingGeo, gateConcreteMat);
     wing.position.set(side * 64.5, 9.5, 0);
+    wing.castShadow = true;
+    wing.receiveShadow = true;
+
     const wingCap = new THREE.Mesh(wingCapGeo, gateSteelMat);
     wingCap.position.set(side * 64.5, 21.4, 0);
+    wingCap.castShadow = true;
+    wingCap.receiveShadow = true;
+
+    const pylonShadow = new THREE.Mesh(unitShadowGeo, waterContactShadowMat);
+    pylonShadow.position.set(side * 28.5, -1.16, 0);
+    pylonShadow.scale.set(22, 1, 26);
 
     const towerGlow = new THREE.Sprite(
       track(
         new THREE.SpriteMaterial({
           map: textures.glowSpriteMap,
-          color: '#f59e0b',
+          color: new THREE.Color('#f59e0b').multiplyScalar(2.4),
           transparent: true,
           opacity: 0.9,
           blending: THREE.AdditiveBlending,
-          depthWrite: false
+          depthWrite: false,
+          toneMapped: false
         })
       )
     );
     towerGlow.position.set(side * 28.5, 46.8, 0);
     towerGlow.scale.set(11, 11, 1);
 
-    gateGroup.add(pylon, pylonTop, buttress, wing, wingCap, towerGlow);
+    gateGroup.add(pylon, pylonTop, buttress, wing, wingCap, pylonShadow, towerGlow);
   }
 
   // Heavy steel truss span across gate opening
   const chordGeo = track(new THREE.BoxGeometry(60, 1.8, 9.6));
   const bottomChord = new THREE.Mesh(chordGeo, gateSteelMat);
   bottomChord.position.set(0, 30.2, 0);
+  bottomChord.castShadow = true;
+  bottomChord.receiveShadow = true;
+
   const topChord = new THREE.Mesh(chordGeo, gateSteelMat);
   topChord.position.set(0, 37.8, 0);
+  topChord.castShadow = true;
+  topChord.receiveShadow = true;
+
   const midBackPlate = new THREE.Mesh(track(new THREE.BoxGeometry(58, 3.0, 4.4)), gateConcreteMat);
   midBackPlate.position.set(0, 34.0, 0);
+  midBackPlate.castShadow = true;
+  midBackPlate.receiveShadow = true;
 
   const vertStrutGeo = track(new THREE.BoxGeometry(1.1, 7.6, 8.8));
   const diagLen = Math.hypot(8.5, 7.0);
@@ -516,6 +695,8 @@ export function buildWorldEnvironment(
     const bx = b * 8.5;
     const vs = new THREE.Mesh(vertStrutGeo, gateSteelMat);
     vs.position.set(bx, 34.0, 0);
+    vs.castShadow = true;
+    vs.receiveShadow = true;
     gateGroup.add(vs);
     if (b < 3) {
       const cx = bx + 4.25;
@@ -523,9 +704,14 @@ export function buildWorldEnvironment(
         const dA = new THREE.Mesh(diagStrutGeo, gateSteelMat);
         dA.position.set(cx, 34.0, zSide * 4.1);
         dA.rotation.z = diagAngle;
+        dA.castShadow = true;
+        dA.receiveShadow = true;
+
         const dB = new THREE.Mesh(diagStrutGeo, gateSteelMat);
         dB.position.set(cx, 34.0, zSide * 4.1);
         dB.rotation.z = -diagAngle;
+        dB.castShadow = true;
+        dB.receiveShadow = true;
         gateGroup.add(dA, dB);
       }
     }
@@ -535,6 +721,8 @@ export function buildWorldEnvironment(
   const hazardStripGeo = track(new THREE.BoxGeometry(46, 1.9, 10.6));
   const hazardStrip = new THREE.Mesh(hazardStripGeo, gateHazardMat);
   hazardStrip.position.set(0, 28.6, 0);
+  hazardStrip.castShadow = true;
+  hazardStrip.receiveShadow = true;
 
   // Two rotating searchlight beacon arms
   const beaconArmLeft = new THREE.Group();
@@ -555,6 +743,8 @@ export function buildWorldEnvironment(
     const arm = beaconArms[i];
     arm.rotation.order = 'YXZ';
     const housing = new THREE.Mesh(housingGeo, gateSteelMat);
+    housing.castShadow = true;
+    housing.receiveShadow = true;
     const lens = new THREE.Mesh(lensGeo, gateLensMat);
     lens.position.set(0, 0, 1.85);
     const beam = new THREE.Mesh(coneGeo, gateBeamMat);
@@ -573,17 +763,43 @@ export function buildWorldEnvironment(
   dropGroup.rotation.y = sample.yaw;
 
   const archCyanMat = track(
-    new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.9 })
+    new THREE.MeshPhysicalMaterial({
+      color: '#0a2b36',
+      emissive: '#22d3ee',
+      emissiveIntensity: 2.35,
+      roughness: 0.16,
+      metalness: 0.18,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.6,
+      transparent: true,
+      opacity: 0.92
+    })
   );
   const archAmberMat = track(
-    new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.88 })
+    new THREE.MeshPhysicalMaterial({
+      color: '#331c05',
+      emissive: '#f59e0b',
+      emissiveIntensity: 2.3,
+      roughness: 0.16,
+      metalness: 0.18,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.6,
+      transparent: true,
+      opacity: 0.9
+    })
   );
   const outerTorusGeo = track(new THREE.TorusGeometry(23.8, 0.72, 10, 42, Math.PI));
   const innerTorusGeo = track(new THREE.TorusGeometry(21.4, 0.46, 10, 42, Math.PI));
   const outerArch = new THREE.Mesh(outerTorusGeo, archCyanMat);
   outerArch.position.set(0, 0.8, 1.6);
+  outerArch.castShadow = true;
+  outerArch.receiveShadow = true;
   const innerArch = new THREE.Mesh(innerTorusGeo, archAmberMat);
   innerArch.position.set(0, 0.8, -1.6);
+  innerArch.castShadow = true;
+  innerArch.receiveShadow = true;
   dropGroup.add(outerArch, innerArch);
 
   const archTieGeo = track(new THREE.BoxGeometry(0.65, 2.2, 3.8));
@@ -592,32 +808,45 @@ export function buildWorldEnvironment(
     const tie = new THREE.Mesh(archTieGeo, gateSteelMat);
     tie.position.set(Math.cos(theta) * 22.6, Math.sin(theta) * 22.6 + 0.8, 0);
     tie.rotation.z = theta - Math.PI * 0.5;
+    tie.castShadow = true;
+    tie.receiveShadow = true;
     dropGroup.add(tie);
   }
 
   // Vertical light pillars flanking the drop-zone portal
-  const archPillarBaseGeo = track(new THREE.BoxGeometry(2.6, 4.0, 4.8));
+  const archPillarBaseGeo = track(new THREE.BoxGeometry(2.6, 5.2, 4.8));
   const archPillarLightGeo = track(new THREE.BoxGeometry(0.95, 19.0, 1.2));
   const archGlowMat = track(
     new THREE.SpriteMaterial({
       map: textures.glowSpriteMap,
-      color: '#22d3ee',
+      color: new THREE.Color('#22d3ee').multiplyScalar(2.3),
       transparent: true,
       opacity: 0.82,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
   for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
     const side = sideIdx === 0 ? -1 : 1;
     const base = new THREE.Mesh(archPillarBaseGeo, gateSteelMat);
-    base.position.set(side * 23.2, 1.6, 0);
+    base.position.set(side * 23.2, 1.0, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
+
     const lightCol = new THREE.Mesh(archPillarLightGeo, side === -1 ? archCyanMat : archAmberMat);
     lightCol.position.set(side * 23.2, 12.2, 0);
+    lightCol.castShadow = true;
+    lightCol.receiveShadow = true;
+
+    const archBaseShadow = new THREE.Mesh(unitShadowGeo, waterContactShadowMat);
+    archBaseShadow.position.set(side * 23.2, -1.16, 0);
+    archBaseShadow.scale.set(7.5, 1, 9.5);
+
     const flare = new THREE.Sprite(archGlowMat);
     flare.position.set(side * 23.2, 22.5, 0);
     flare.scale.set(10, 10, 1);
-    dropGroup.add(base, lightCol, flare);
+    dropGroup.add(base, lightCol, archBaseShadow, flare);
   }
   root.add(dropGroup);
 
@@ -625,26 +854,55 @@ export function buildWorldEnvironment(
   const TOWER_COUNT = 44;
   const towerGeo = track(new THREE.BoxGeometry(1, 1, 1));
   const towerMat = track(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: textures.buildingWindowMap,
+      normalMap: textures.buildingNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.buildingRoughnessMap,
       emissiveMap: textures.buildingWindowMap,
       emissive: '#ffffff',
-      emissiveIntensity: 0.92,
-      roughness: 0.36,
-      metalness: 0.42
+      emissiveIntensity: 1.65,
+      metalness: 0.35,
+      roughness: 0.85,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.6
     })
   );
   const towerMesh = track(new THREE.InstancedMesh(towerGeo, towerMat, TOWER_COUNT));
+  towerMesh.castShadow = true;
+  towerMesh.receiveShadow = true;
 
   const penthouseGeo = track(new THREE.BoxGeometry(1, 1, 1));
   const penthouseMat = track(
-    new THREE.MeshStandardMaterial({ color: '#132132', roughness: 0.45, metalness: 0.55 })
+    new THREE.MeshPhysicalMaterial({
+      map: textures.metalMap,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: textures.metalRoughnessMap,
+      color: '#1b2c40',
+      roughness: 0.45,
+      metalness: 0.62,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.2,
+      envMapIntensity: 1.35
+    })
   );
   const penthouseMesh = track(new THREE.InstancedMesh(penthouseGeo, penthouseMat, TOWER_COUNT));
+  penthouseMesh.castShadow = true;
+  penthouseMesh.receiveShadow = true;
 
   const crownTrimGeo = track(new THREE.BoxGeometry(1, 1, 1));
-  const crownTrimMat = track(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+  const crownTrimMat = track(
+    new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false })
+  );
   const crownMesh = track(new THREE.InstancedMesh(crownTrimGeo, crownTrimMat, TOWER_COUNT));
+  const towerShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, seabedContactShadowMat, TOWER_COUNT)
+  );
+  const towerWaterShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, waterContactShadowMat, TOWER_COUNT)
+  );
 
   const neonPalette = ['#22d3ee', '#f59e0b', '#fb7185', '#38bdf8'];
   for (let i = 0; i < TOWER_COUNT; i++) {
@@ -679,34 +937,70 @@ export function buildWorldEnvironment(
     dummy.updateMatrix();
     crownMesh.setMatrixAt(i, dummy.matrix);
 
-    colorTmp.set(neonPalette[i % neonPalette.length]);
+    dummy.position.set(cx, -1.55, cz);
+    dummy.scale.set(w * 1.45, 1, d * 1.45);
+    dummy.updateMatrix();
+    towerShadows.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(cx, -1.16, cz);
+    dummy.scale.set(w * 1.35, 1, d * 1.35);
+    dummy.updateMatrix();
+    towerWaterShadows.setMatrixAt(i, dummy.matrix);
+
+    colorTmp.set(neonPalette[i % neonPalette.length]).multiplyScalar(2.35);
     crownMesh.setColorAt(i, colorTmp);
   }
   towerMesh.instanceMatrix.needsUpdate = true;
   penthouseMesh.instanceMatrix.needsUpdate = true;
   crownMesh.instanceMatrix.needsUpdate = true;
+  towerShadows.instanceMatrix.needsUpdate = true;
+  towerWaterShadows.instanceMatrix.needsUpdate = true;
   if (crownMesh.instanceColor) crownMesh.instanceColor.needsUpdate = true;
-  root.add(towerMesh, penthouseMesh, crownMesh);
+  root.add(towerMesh, penthouseMesh, crownMesh, towerShadows, towerWaterShadows);
 
   // 32 bioluminescent mangrove canopy trees
   const MANGROVE_COUNT = 32;
   const trunkGeo = track(new THREE.CylinderGeometry(0.45, 1.15, 1, 7));
   const trunkMat = track(
-    new THREE.MeshStandardMaterial({ color: '#3b2e26', roughness: 0.92, metalness: 0.04 })
+    new THREE.MeshStandardMaterial({
+      map: textures.organicMap,
+      normalMap: textures.organicNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.organicRoughnessMap,
+      color: '#5a4638',
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.85
+    })
   );
   const trunks = track(new THREE.InstancedMesh(trunkGeo, trunkMat, MANGROVE_COUNT));
+  trunks.castShadow = true;
+  trunks.receiveShadow = true;
 
   const canopyGeo = track(new THREE.DodecahedronGeometry(1, 0));
   const canopyMat = track(
     new THREE.MeshStandardMaterial({
+      map: textures.organicMap,
+      normalMap: textures.organicNormalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: textures.organicRoughnessMap,
       color: '#ffffff',
       emissive: '#0891b2',
-      emissiveIntensity: 0.58,
-      roughness: 0.52,
-      metalness: 0.08
+      emissiveIntensity: 1.35,
+      roughness: 0.9,
+      metalness: 0.06,
+      envMapIntensity: 1.0
     })
   );
   const canopies = track(new THREE.InstancedMesh(canopyGeo, canopyMat, MANGROVE_COUNT));
+  canopies.castShadow = true;
+  canopies.receiveShadow = true;
+  const mangroveShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, seabedContactShadowMat, MANGROVE_COUNT)
+  );
+  const mangroveWaterShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, waterContactShadowMat, MANGROVE_COUNT)
+  );
   const canopyPalette = ['#10b981', '#06b6d4', '#2dd4bf', '#22d3ee'];
 
   for (let i = 0; i < MANGROVE_COUNT; i++) {
@@ -734,13 +1028,26 @@ export function buildWorldEnvironment(
     dummy.updateMatrix();
     canopies.setMatrixAt(i, dummy.matrix);
 
+    dummy.position.set(tx, -1.55, tz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(cr * 2.2, 1, cr * 2.2);
+    dummy.updateMatrix();
+    mangroveShadows.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(tx, -1.16, tz);
+    dummy.scale.set(cr * 1.9, 1, cr * 1.9);
+    dummy.updateMatrix();
+    mangroveWaterShadows.setMatrixAt(i, dummy.matrix);
+
     colorTmp.set(canopyPalette[i % canopyPalette.length]);
     canopies.setColorAt(i, colorTmp);
   }
   trunks.instanceMatrix.needsUpdate = true;
   canopies.instanceMatrix.needsUpdate = true;
+  mangroveShadows.instanceMatrix.needsUpdate = true;
+  mangroveWaterShadows.instanceMatrix.needsUpdate = true;
   if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-  root.add(trunks, canopies);
+  root.add(trunks, canopies, mangroveShadows, mangroveWaterShadows);
 
   // 7. Salt Trench Supertanker Graveyard (18 arches) & 72 Coral Spires
   const RIB_COUNT = 18;
@@ -748,13 +1055,20 @@ export function buildWorldEnvironment(
   const ribGeo = track(new THREE.TorusGeometry(36, 1.45, 6, 22, Math.PI * 0.94));
   const ribMat = track(
     new THREE.MeshStandardMaterial({
+      map: textures.metalMap,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: textures.metalRoughnessMap,
       color: '#ffffff',
-      roughness: 0.86,
-      metalness: 0.56
+      roughness: 0.34,
+      metalness: 0.86,
+      envMapIntensity: 1.35
     })
   );
   const ribMesh = track(new THREE.InstancedMesh(ribGeo, ribMat, RIB_COUNT));
-  const rustPalette = ['#5e3427', '#53433b', '#4d2f24', '#463a37'];
+  ribMesh.castShadow = true;
+  ribMesh.receiveShadow = true;
+  const rustPalette = ['#724030', '#635046', '#5e392c', '#544642'];
 
   for (let i = 0; i < RIB_COUNT; i++) {
     const s = SALT_START_S + 140 + (i / (RIB_COUNT - 1)) * (SALT_LENGTH_M - 280);
@@ -787,12 +1101,25 @@ export function buildWorldEnvironment(
   const spireGeo = track(new THREE.CylinderGeometry(0.16, 1.0, 1.0, 7));
   const spireMat = track(
     new THREE.MeshStandardMaterial({
+      map: textures.seabedCoralMap,
+      normalMap: textures.seabedNormalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: textures.seabedRoughnessMap,
       color: '#ffffff',
-      roughness: 0.92,
-      metalness: 0.04
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.9
     })
   );
   const spireMesh = track(new THREE.InstancedMesh(spireGeo, spireMat, SPIRE_COUNT));
+  spireMesh.castShadow = true;
+  spireMesh.receiveShadow = true;
+  const spireShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, seabedContactShadowMat, SPIRE_COUNT)
+  );
+  const spireWaterShadows = track(
+    new THREE.InstancedMesh(unitShadowGeo, waterContactShadowMat, SPIRE_COUNT)
+  );
   const coralPalette = ['#aba08d', '#918878', '#b8ae99', '#777e78', '#9f9482'];
 
   for (let i = 0; i < SPIRE_COUNT; i++) {
@@ -802,29 +1129,50 @@ export function buildWorldEnvironment(
     const dist = 35 + (i % 6) * 19 + rng() * 12;
     const h = 15 + rng() * 44;
     const rad = 4.2 + rng() * 6.5;
+    const sx = sample.pos.x + sample.right.x * side * dist;
+    const sz = sample.pos.z + sample.right.z * side * dist;
+    const spireRatioZ = 0.72 + rng() * 0.56;
 
-    dummy.position.set(
-      sample.pos.x + sample.right.x * side * dist,
-      h * 0.44 - 1.6,
-      sample.pos.z + sample.right.z * side * dist
-    );
+    dummy.position.set(sx, h * 0.44 - 1.6, sz);
     dummy.rotation.set((rng() - 0.5) * 0.34, rng() * Math.PI * 2, (rng() - 0.5) * 0.34);
-    dummy.scale.set(rad, h, rad * (0.72 + rng() * 0.56));
+    dummy.scale.set(rad, h, rad * spireRatioZ);
     dummy.updateMatrix();
     spireMesh.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(sx, -1.55, sz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(rad * 2.8, 1, rad * spireRatioZ * 2.8);
+    dummy.updateMatrix();
+    spireShadows.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(sx, -1.16, sz);
+    dummy.scale.set(rad * 2.5, 1, rad * spireRatioZ * 2.5);
+    dummy.updateMatrix();
+    spireWaterShadows.setMatrixAt(i, dummy.matrix);
 
     colorTmp.set(coralPalette[i % coralPalette.length]);
     spireMesh.setColorAt(i, colorTmp);
   }
   spireMesh.instanceMatrix.needsUpdate = true;
+  spireShadows.instanceMatrix.needsUpdate = true;
+  spireWaterShadows.instanceMatrix.needsUpdate = true;
   if (spireMesh.instanceColor) spireMesh.instanceColor.needsUpdate = true;
-  root.add(spireMesh);
+  root.add(spireMesh, spireShadows, spireWaterShadows);
 
   // 8. 16 Highway Sling-Pillars from world.pillars
   const pillarCount = world.pillars.length;
   const pillarShaftGeo = track(new THREE.CylinderGeometry(1.48, 1.82, 1.0, 10));
   const pillarSteelMat = track(
-    new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.62, metalness: 0.48 })
+    new THREE.MeshStandardMaterial({
+      map: textures.metalMap,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.metalRoughnessMap,
+      color: '#9aa8b8',
+      roughness: 0.34,
+      metalness: 0.86,
+      envMapIntensity: 1.35
+    })
   );
   const pillarBaseGeo = track(new THREE.CylinderGeometry(2.05, 2.35, 1.25, 10));
   const pillarCapGeo = track(new THREE.CylinderGeometry(2.1, 1.75, 0.9, 10));
@@ -834,35 +1182,49 @@ export function buildWorldEnvironment(
     new THREE.MeshStandardMaterial({
       color: '#f59e0b',
       emissive: '#f59e0b',
-      emissiveIntensity: 1.45,
-      roughness: 0.28,
-      metalness: 0.2
+      emissiveIntensity: 2.4,
+      roughness: 0.25,
+      metalness: 0.2,
+      envMapIntensity: 1.2
     })
   );
   const pillarGlowMat = track(
     new THREE.SpriteMaterial({
       map: textures.glowSpriteMap,
-      color: '#f59e0b',
+      color: new THREE.Color('#f59e0b').multiplyScalar(2.3),
       transparent: true,
       opacity: 0.72,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      toneMapped: false
     })
   );
 
   if (pillarCount > 0) {
     const shafts = track(new THREE.InstancedMesh(pillarShaftGeo, pillarSteelMat, pillarCount));
+    shafts.castShadow = true;
+    shafts.receiveShadow = true;
     const bases = track(new THREE.InstancedMesh(pillarBaseGeo, gateConcreteMat, pillarCount));
+    bases.castShadow = true;
+    bases.receiveShadow = true;
     const caps = track(new THREE.InstancedMesh(pillarCapGeo, gateSteelMat, pillarCount));
+    caps.castShadow = true;
+    caps.receiveShadow = true;
     const rings = track(new THREE.InstancedMesh(pillarRingGeo, pillarRingMat, pillarCount * 2));
+    const pillarShadows = track(
+      new THREE.InstancedMesh(unitShadowGeo, seabedContactShadowMat, pillarCount)
+    );
+    const pillarWaterShadows = track(
+      new THREE.InstancedMesh(unitShadowGeo, waterContactShadowMat, pillarCount)
+    );
 
     for (let i = 0; i < pillarCount; i++) {
       const p = world.pillars[i];
       const radScale = p.radiusM / 1.8;
 
-      dummy.position.set(p.pos.x, p.heightM * 0.5 - 0.6, p.pos.z);
+      dummy.position.set(p.pos.x, p.heightM * 0.5 - 0.85, p.pos.z);
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(radScale, p.heightM + 1.2, radScale);
+      dummy.scale.set(radScale, p.heightM + 1.7, radScale);
       dummy.updateMatrix();
       shafts.setMatrixAt(i, dummy.matrix);
 
@@ -875,6 +1237,17 @@ export function buildWorldEnvironment(
       dummy.scale.set(radScale, 1, radScale);
       dummy.updateMatrix();
       caps.setMatrixAt(i, dummy.matrix);
+
+      // Grounded contact shadow decals slightly above seabed and ocean waterline
+      dummy.position.set(p.pos.x, -1.55, p.pos.z);
+      dummy.scale.set(9.2 * radScale, 1, 9.2 * radScale);
+      dummy.updateMatrix();
+      pillarShadows.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.pos.x, -1.16, p.pos.z);
+      dummy.scale.set(8.2 * radScale, 1, 8.2 * radScale);
+      dummy.updateMatrix();
+      pillarWaterShadows.setMatrixAt(i, dummy.matrix);
 
       // Lower and upper glowing harpoon-anchor rings
       dummy.position.set(p.pos.x, 4.6, p.pos.z);
@@ -895,7 +1268,9 @@ export function buildWorldEnvironment(
     bases.instanceMatrix.needsUpdate = true;
     caps.instanceMatrix.needsUpdate = true;
     rings.instanceMatrix.needsUpdate = true;
-    root.add(shafts, bases, caps, rings);
+    pillarShadows.instanceMatrix.needsUpdate = true;
+    pillarWaterShadows.instanceMatrix.needsUpdate = true;
+    root.add(shafts, bases, caps, rings, pillarShadows, pillarWaterShadows);
   }
 
   // 9. CloutBleed Roadside Witnesses (28 clusters) & Act I Spoor Beacons (3 columns)
@@ -906,7 +1281,16 @@ export function buildWorldEnvironment(
   const witnessBodyGeo = track(new THREE.CylinderGeometry(0.24, 0.32, 1.5, 6));
   const witnessHeadGeo = track(new THREE.SphereGeometry(0.22, 6, 6));
   const witnessBodyMat = track(
-    new THREE.MeshStandardMaterial({ color: '#141c26', roughness: 0.72, metalness: 0.18 })
+    new THREE.MeshStandardMaterial({
+      map: textures.organicMap,
+      normalMap: textures.organicNormalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: textures.organicRoughnessMap,
+      color: '#1e293b',
+      roughness: 0.78,
+      metalness: 0.16,
+      envMapIntensity: 0.9
+    })
   );
   const witnessShadowGeo = track(new THREE.PlaneGeometry(3.4, 0.88));
   witnessShadowGeo.rotateX(-Math.PI / 2);
@@ -914,7 +1298,7 @@ export function buildWorldEnvironment(
     new THREE.MeshBasicMaterial({
       map: textures.contactShadowMap,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.62,
       depthWrite: false
     })
   );
@@ -922,9 +1306,13 @@ export function buildWorldEnvironment(
   const witnessBodies = track(
     new THREE.InstancedMesh(witnessBodyGeo, witnessBodyMat, totalWitnessFigs)
   );
+  witnessBodies.castShadow = true;
+  witnessBodies.receiveShadow = true;
   const witnessHeads = track(
     new THREE.InstancedMesh(witnessHeadGeo, witnessBodyMat, totalWitnessFigs)
   );
+  witnessHeads.castShadow = true;
+  witnessHeads.receiveShadow = true;
   const witnessShadows = track(
     new THREE.InstancedMesh(witnessShadowGeo, witnessShadowMat, WITNESS_CLUSTER_COUNT)
   );
@@ -935,11 +1323,12 @@ export function buildWorldEnvironment(
       track(
         new THREE.SpriteMaterial({
           map: textures.glowSpriteMap,
-          color: '#22d3ee',
+          color: new THREE.Color('#22d3ee').multiplyScalar(2.4),
           transparent: true,
           opacity: 0.55,
           blending: THREE.AdditiveBlending,
-          depthWrite: false
+          depthWrite: false,
+          toneMapped: false
         })
       )
     );
@@ -1016,7 +1405,8 @@ export function buildWorldEnvironment(
         opacity: 0.36,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        toneMapped: false
       })
     );
     const column = new THREE.Mesh(spoorColGeo, columnMat);
@@ -1029,7 +1419,8 @@ export function buildWorldEnvironment(
         opacity: 0.52,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        toneMapped: false
       })
     );
     const ring = new THREE.Mesh(spoorRingGeo, ringMat);
@@ -1039,7 +1430,8 @@ export function buildWorldEnvironment(
       new THREE.MeshBasicMaterial({
         color: '#7df9ff',
         transparent: true,
-        opacity: 0.88
+        opacity: 0.88,
+        toneMapped: false
       })
     );
     const core = new THREE.Mesh(spoorCoreGeo, coreMat);
@@ -1052,7 +1444,8 @@ export function buildWorldEnvironment(
         transparent: true,
         opacity: 0.65,
         blending: THREE.AdditiveBlending,
-        depthWrite: false
+        depthWrite: false,
+        toneMapped: false
       })
     );
     const glow = new THREE.Sprite(glowMat);
@@ -1105,14 +1498,18 @@ export function buildWorldEnvironment(
       scratchColor.b * (1 + flash * 0.85)
     );
 
-    // 2. Ocean UV scroll + bioluminescence shimmer
+    // 2. Dual-layer Ocean UV scroll (diffuse + normal) & bioluminescence shimmer
     textures.oceanWaterMap.offset.x = (elapsedSec * 0.018) % 1;
     textures.oceanWaterMap.offset.y = (elapsedSec * 0.011) % 1;
-    oceanMat.emissiveIntensity = 0.28 + 0.09 * Math.sin(elapsedSec * 1.45) + flash * 0.42;
+    textures.oceanNormalMap.offset.x = (elapsedSec * 0.023) % 1;
+    textures.oceanNormalMap.offset.y = 1 - ((elapsedSec * 0.013) % 1);
+    oceanMat.emissiveIntensity = 0.26 + 0.08 * Math.sin(elapsedSec * 1.45) + flash * 0.42;
 
-    // 3. Subtle wet-road roughness drop in hurricane
-    viceRoadMat.roughness = 0.96 - storm * 0.26;
-    saltRoadMat.roughness = 0.92 - storm * 0.2;
+    // 3. Rain-slicked road roughness and clearcoat response in hurricane
+    viceRoadMat.roughness = 1.0 - storm * 0.28;
+    viceRoadMat.clearcoat = 0.62 + storm * 0.32;
+    viceRoadMat.clearcoatRoughness = 0.45 - storm * 0.25;
+    saltRoadMat.roughness = 1.0 - storm * 0.22;
 
     // 4. Sea-Wall Harpoon Gate rotating searchlight beacon arms
     beaconArmLeft.rotation.y = Math.sin(elapsedSec * 0.62) * 0.95;
@@ -1121,23 +1518,29 @@ export function buildWorldEnvironment(
     beaconArmRight.rotation.x = 0.36 + 0.14 * Math.sin(elapsedSec * 0.44);
     gateBeamMat.opacity = 0.1 + storm * 0.08 + 0.025 * Math.sin(elapsedSec * 2.1);
     const hazPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.8);
-    gateHazardMat.color.copy(COLOR_HAZARD_AMBER).lerp(COLOR_HAZARD_GLOW, hazPulse * 0.55);
+    gateHazardMat.emissive.copy(COLOR_HAZARD_AMBER).lerp(COLOR_HAZARD_GLOW, hazPulse * 0.55);
+    gateHazardMat.emissiveIntensity = 2.2 + hazPulse * 0.6;
 
-    // 5. Drop-Zone Neon Arch breathing glow
-    archCyanMat.opacity = 0.78 + 0.18 * Math.sin(elapsedSec * 2.4);
-    archAmberMat.opacity = 0.76 + 0.18 * Math.cos(elapsedSec * 2.4);
+    // 5. Drop-Zone Neon Arch breathing HDR glow
+    const archWaveA = Math.sin(elapsedSec * 2.4);
+    const archWaveB = Math.cos(elapsedSec * 2.4);
+    archCyanMat.emissiveIntensity = 2.25 + 0.45 * archWaveA;
+    archAmberMat.emissiveIntensity = 2.2 + 0.45 * archWaveB;
+    archCyanMat.opacity = 0.88 + 0.08 * archWaveA;
+    archAmberMat.opacity = 0.86 + 0.08 * archWaveB;
 
-    // 6. Sling-pillar harpoon-anchor rings pulse
+    // 6. Sling-pillar harpoon-anchor rings HDR pulse
     const ringPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 3.1);
-    pillarRingMat.emissiveIntensity = 1.05 + ringPulse * 0.95;
-    pillarRingMat.color.copy(COLOR_PILLAR_AMBER).lerp(COLOR_PILLAR_HOT, ringPulse * 0.45);
-    pillarGlowMat.opacity = 0.52 + ringPulse * 0.35;
+    pillarRingMat.emissiveIntensity = 2.2 + ringPulse * 0.8;
+    pillarRingMat.emissive.copy(COLOR_PILLAR_AMBER).lerp(COLOR_PILLAR_HOT, ringPulse * 0.45);
+    pillarGlowMat.opacity = 0.54 + ringPulse * 0.34;
 
-    // 7. CloutBleed Witness paparazzi camera-flash strobes
+    // 7. CloutBleed Witness paparazzi camera-flash HDR strobes
     for (let m = 0; m < 4; m++) {
       const wave = Math.sin(elapsedSec * 5.2 + m * 1.57);
       const spike = wave > 0.76 ? (wave - 0.76) / 0.24 : 0;
       flashMatPool[m].opacity = 0.24 + spike * 0.74;
+      flashMatPool[m].color.copy(COLOR_SPOOR_IDLE).multiplyScalar(1.75 + spike * 1.25);
     }
     for (let i = 0; i < witnessFlashes.length; i++) {
       const wf = witnessFlashes[i];
@@ -1146,7 +1549,7 @@ export function buildWorldEnvironment(
       wf.sprite.scale.set(s, s, 1);
     }
 
-    // 8. Act I Spoor clue columns (intensify under Witch-Sight)
+    // 8. Act I Spoor clue columns (HDR bloom intensify under Witch-Sight)
     const targetWitch = curWorld.stalker.witchSightActive ? 1 : 0;
     const step = dt > 0 ? Math.min(1, dt * 6) : 0.1;
     witchBlend += (targetWitch - witchBlend) * step;
@@ -1158,10 +1561,11 @@ export function buildWorldEnvironment(
       const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * (2.6 + witchBlend * 3.0) + sv.phase);
 
       if (inspected) {
-        sv.columnMat.color.copy(COLOR_SPOOR_DONE);
-        sv.ringMat.color.copy(COLOR_SPOOR_DONE);
-        sv.coreMat.color.copy(COLOR_SPOOR_DONE);
-        sv.glowMat.color.copy(COLOR_SPOOR_DONE);
+        scratchHdrColor.copy(COLOR_SPOOR_DONE).multiplyScalar(1.2);
+        sv.columnMat.color.copy(scratchHdrColor);
+        sv.ringMat.color.copy(scratchHdrColor);
+        sv.coreMat.color.copy(scratchHdrColor);
+        sv.glowMat.color.copy(scratchHdrColor);
         sv.columnMat.opacity = 0.11 + pulse * 0.05;
         sv.ringMat.opacity = 0.24;
         sv.coreMat.opacity = 0.45;
@@ -1170,10 +1574,15 @@ export function buildWorldEnvironment(
         sv.column.position.y = 4.05;
       } else {
         scratchColor.copy(COLOR_SPOOR_IDLE).lerp(COLOR_SPOOR_WITCH, witchBlend);
-        sv.columnMat.color.copy(scratchColor);
-        sv.ringMat.color.copy(scratchColor);
-        sv.coreMat.color.copy(scratchColor);
-        sv.glowMat.color.copy(scratchColor);
+        const colHdr = 1.7 + witchBlend * 0.75 + pulse * 0.25;
+        scratchHdrColor.copy(scratchColor).multiplyScalar(colHdr);
+        sv.columnMat.color.copy(scratchHdrColor);
+        sv.ringMat.color.copy(scratchHdrColor);
+
+        const coreHdr = 2.25 + witchBlend * 0.75 + pulse * 0.25;
+        scratchHdrColor.copy(scratchColor).multiplyScalar(coreHdr);
+        sv.coreMat.color.copy(scratchHdrColor);
+        sv.glowMat.color.copy(scratchHdrColor);
 
         const colScaleY = 0.88 + witchBlend * 0.68 + pulse * 0.18;
         const colScaleXZ = 0.92 + witchBlend * 0.48 + pulse * 0.12;
